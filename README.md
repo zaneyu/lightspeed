@@ -39,7 +39,7 @@ Recorded video takes precedence over `?source=`. Its history and depth/noise sta
 | Key | Action |
 | --- | --- |
 | `Space`, or click the picture | Fire a flash of slow light from the camera |
-| `G` | Guided demo (about 45 s). It also starts by itself, on a loop, after 45 s with nobody touching the laptop |
+| `G` | Guided demo (about 55 s). It also starts by itself, on a loop, after 45 s with nobody touching the laptop |
 | `1`–`5` | Real light, Cheetah (30 m/s), Usain Bolt (10.4), Jogging (3), Walking (1.4) |
 | `←` `→` | Nudge the speed |
 | `D` | Doppler colour on/off |
@@ -48,6 +48,8 @@ Recorded video takes precedence over `?source=`. Its history and depth/noise sta
 | `Z` | Show the depth map |
 | `M` | Mirror |
 | `N` | Show now: outline the newest depth over the delayed picture |
+| `V` | Fly: start at 0.7 m/s forward; turning it off eases to rest over 1 s |
+| `I` `K` `J` `L` | While flying, accelerate forward/back/left/right at 0.5 m/s²; forward speed is capped at 0.6c, sideways at 0.35c |
 | `C` | Depth calibration: nearest thing, back of the room, and the face-based scale |
 | `F` | Full screen |
 | `H` | Hide the controls |
@@ -61,10 +63,11 @@ Recorded video takes precedence over `?source=`. Its history and depth/noise sta
    - The overall scale is set from your face: eyes about 63 mm apart, seen N pixels apart by a camera of known field of view, are a known distance away ([MediaPipe BlazeFace](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector), served locally).
    - The scale is applied in the shader, so adjusting it never looks like motion.
    - On the GPU, the low-resolution depth map is upsampled to the colour resolution with a joint bilateral filter guided by the colour frame, so depth edges follow real edges instead of a staircase.
-3. **Retarded time.** For each pixel the shader solves *t = z(t) / c*: the light reaching you now left the object when it was at distance *z*, and *z* depends on when. Three fixed-point iterations, then it blends the two nearest stored frames.
+3. **Retarded time.** For each pixel the shader solves *t = z(t) / c*: the light reaching you now left the object when it was at distance *z*, and *z* depends on when. A bounded search rejects implausibly late depth crossings, with the old fixed-point solve as fallback, then blends the two nearest stored frames.
 4. **Doppler.** The radial velocity comes from that pixel's depth history over 0.35 s. A median of five samples rejects the depth jumps at the silhouettes of things moving sideways. Speeds below a dead zone count as noise. The dead zone is set from the depth noise measured live (shown in the stats), and it rises locally where a pixel's depth keeps flickering. The wavelength scale is √((1+β)/(1−β)). Each pixel's colour is split into three primaries (600, 545 and 450 nm). The primaries are shifted, folded smoothly back into the visible band, converted back to RGB through the CIE 1931 observer, and brightened or dimmed by relativistic beaming.
 5. **Horizon.** The buffer holds 180 frames: 6 seconds at 30 fps, longer for a slower webcam. Light older than that hasn't been recorded, so those parts of the picture are shown faded.
 6. **Flash.** A pulse of light leaves the camera. It reaches a surface at distance *z* after *z/c*, and you see that moment once its light has come back, after *2z/c*. The lit band therefore crawls out across the room at *c/2*. In the split screen, the real-light half lights up all at once.
+7. **Fly.** Inverse aberration maps the traveller's display direction back to a camera ray. The traveller's frequency ratio multiplies the source Doppler factor; the existing spectral approximation and beaming exponent remain. Directions the camera never captured have a faint hatched background. This is what a traveller passing the laptop at this speed sees at that moment; we can't show the room from other places. The retarded-time history stays at the camera's position. The direction/frequency transformation follows [Einstein (1905), §7](https://courses.physics.illinois.edu/phys225/sp2024/Einstein1905.pdf), using vectors toward the source, opposite photon propagation. The `D` toggle disables colour shifts but leaves aberration on.
 
 ## Honest limits
 

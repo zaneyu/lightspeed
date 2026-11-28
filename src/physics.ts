@@ -46,6 +46,35 @@ export function wavelengthScale(beta: number): number {
   return Math.sqrt((1 + b) / (1 - b));
 }
 
+function boostTerms(nPrime: Vec3, beta: Vec3) {
+  const b2 = beta.reduce((sum, value) => sum + value * value, 0);
+  if (!Number.isFinite(b2) || b2 >= 1) throw new RangeError('Boost must be subluminal.');
+  return { b2, gamma: 1 / Math.sqrt(1 - b2), projection: beta.reduce((sum, value, i) => sum + value * nPrime[i], 0) };
+}
+
+/** Display-to-camera direction; vectors point toward the source, not along photon travel. */
+export function aberrateInverse(nPrime: Vec3, beta: Vec3): Vec3 {
+  const { b2, gamma, projection } = boostTerms(nPrime, beta);
+  if (b2 === 0) return [...nPrime];
+  const coefficient = (gamma - 1) * projection / b2 - gamma;
+  return nPrime.map((value, i) => (value + coefficient * beta[i]) / (gamma * (1 - projection))) as Vec3;
+}
+
+/** Traveller/camera frequency ratio for the traveller's display direction. */
+export function boostDoppler(nPrime: Vec3, beta: Vec3): number {
+  const { gamma, projection } = boostTerms(nPrime, beta);
+  return 1 / (gamma * (1 - projection));
+}
+
+export function flightText(velocity: Vec3, speed: number): string {
+  const magnitude = Math.hypot(...velocity);
+  const beta = Number.isFinite(speed) && speed > 0 ? Math.min(0.9, magnitude / speed) : 0;
+  const forward = velocity[2] < 0 ? 'back' : 'forward';
+  const sideways = velocity[0] < 0 ? 'left' : 'right';
+  const direction = Math.abs(velocity[0]) < 0.01 ? forward : Math.abs(velocity[2]) < 0.01 ? sideways : `${forward} and ${sideways}`;
+  return `You: ${magnitude.toFixed(1)} m/s ${direction} · ${beta.toFixed(2)} of light speed · time ×${(1 / Math.sqrt(1 - beta * beta)).toFixed(2)}`;
+}
+
 // Wyman, Sloan & Shirley (2013) multi-lobe fit to the CIE 1931 observer.
 function lobe(x: number, mu: number, s1: number, s2: number): number {
   const t = (x - mu) / (x < mu ? s1 : s2);
@@ -120,8 +149,8 @@ export function mulMat3Vec(m: Mat3, v: Vec3): Vec3 {
 export const REST_INVERSE: Mat3 = invert3(shiftedPrimaries(1));
 
 /** CPU reference for the shader's Doppler colour shift (linear RGB in and out). */
-export function dopplerShift(rgb: Vec3, beta: number, beaming: number): Vec3 {
-  const scale = wavelengthScale(beta);
+export function dopplerShift(rgb: Vec3, beta: number, beaming: number, boostFrequency = 1): Vec3 {
+  const scale = wavelengthScale(beta) / boostFrequency;
   const weights = mulMat3Vec(REST_INVERSE, rgb);
   const moved = mulMat3Vec(shiftedPrimaries(scale), weights).map((x) => Math.max(0, x)) as Vec3;
   const luma = (c: Vec3) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -140,10 +169,46 @@ export function lightDelay(metres: number, speed: number): number {
   return Number.isFinite(speed) ? metres / speed : 0;
 }
 
+export const RETARDED_THICKNESS_M = 0.3;
+
+/** CPU mirror of the bounded crossing search; null selects the legacy shader fallback. */
+export function firstRetardedRoot(depthAtK: (k: number) => number, framesPerMetre: number, maxK: number): number | null {
+  if (framesPerMetre === 0) return 0;
+  if (!Number.isFinite(framesPerMetre) || framesPerMetre < 0 || !Number.isFinite(maxK) || maxK < 0) return null;
+  let previousK = 0;
+  let previousG = depthAtK(0) * framesPerMetre;
+  if (previousG <= 0) return 0;
+  const stepK = Math.max(2, maxK / 96);
+  for (let tap = 1; tap <= 96; tap++) {
+    const currentK = Math.min(tap * stepK, maxK);
+    const currentG = depthAtK(currentK) * framesPerMetre - currentK;
+    if (previousG > 0 && currentG <= 0 && currentG >= -(RETARDED_THICKNESS_M * framesPerMetre + stepK)) {
+      const interpolated = previousK + (currentK - previousK) * previousG / (previousG - currentG);
+      return Math.max(previousK, Math.min(currentK, depthAtK(interpolated) * framesPerMetre));
+    }
+    previousK = currentK;
+    previousG = currentG;
+    if (currentK >= maxK) break;
+  }
+  return null;
+}
+
+/** Personal delay, based on the independent eye-gap distance rather than scale. */
+export function faceDelayText(metres: number, speed: number): string | null {
+  if (!Number.isFinite(metres) || metres < 0.2 || metres > 4) return null;
+  if (speed === Infinity) return "You're seeing your face a few nanoseconds late";
+  if (!Number.isFinite(speed) || speed <= 0) return null;
+  const delay = metres / speed;
+  if (!Number.isFinite(delay)) return null;
+  const seconds = delay < 10 ? (Math.round(delay * 20) / 20).toFixed(2) : delay.toFixed(1);
+  return `You're seeing your face ${seconds} s late`;
+}
+
 /**
  * Turns Depth Anything's relative inverse depth (bigger = nearer, arbitrary
  * scale) into metres. A robust 2nd–98th percentile range, smoothed over time
  * so the scale doesn't flicker, maps onto [near, far] linearly in inverse depth.
+ * Allow 30% past the near percentile so an approaching face doesn't saturate.
  */
 export class DepthCalibrator {
   private lo = NaN;
@@ -160,7 +225,7 @@ export class DepthCalibrator {
   /** Metres for one disparity value under the current (smoothed) range; NaN before the first map. */
   metresAt(disparity: number, near: number, far: number): number {
     const span = Math.max(1e-6, this.hi - this.lo);
-    const t = Math.min(1, Math.max(0, (disparity - this.lo) / span));
+    const t = Math.min(1.3, Math.max(0, (disparity - this.lo) / span));
     return 1 / (1 / far + t * (1 / near - 1 / far));
   }
 
@@ -183,7 +248,7 @@ export class DepthCalibrator {
     const invNear = 1 / near;
     const invFar = 1 / far;
     for (let i = 0; i < disparity.length; i++) {
-      const t = Math.min(1, Math.max(0, (disparity[i] - this.lo) / span));
+      const t = Math.min(1.3, Math.max(0, (disparity[i] - this.lo) / span));
       out[i] = 1 / (invFar + t * (invNear - invFar));
     }
   }
@@ -240,6 +305,13 @@ export const EYE_SEPARATION_M = 0.063;
 export function faceDistance(eyeGapPx: number, imageWidthPx: number, hfovDegrees: number, eyeSeparation = EYE_SEPARATION_M): number {
   const focalPx = imageWidthPx / 2 / Math.tan((hfovDegrees * Math.PI) / 360);
   return (focalPx * eyeSeparation) / Math.max(1e-6, eyeGapPx);
+}
+
+/** Calibrate a still face; preserve radial motion instead of scaling it away. */
+export function shouldUpdateScale(previousMetres: number, metres: number, dtSeconds: number): boolean {
+  if (!Number.isFinite(metres) || metres < 0.2 || metres > 4) return false;
+  if (!Number.isFinite(previousMetres) || previousMetres < 0.2 || previousMetres > 4) return true;
+  return Number.isFinite(dtSeconds) && dtSeconds > 0 && Math.abs(metres - previousMetres) / dtSeconds <= 0.25;
 }
 
 /**
