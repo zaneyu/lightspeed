@@ -625,6 +625,7 @@ function loop(now: number): void {
       frameDt: state.frameDt,
       mode: state.mode,
       doppler: state.doppler,
+      colourGate: params.get('gate') === '1',
       ghost: state.ghost,
       beaming: 1.5,
       split: state.split,

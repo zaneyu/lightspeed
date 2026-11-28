@@ -17,6 +17,7 @@ export interface RenderParams {
   frameDt: number; // seconds between buffered frames
   mode: 0 | 1 | 2; // 0 scene, 1 time map, 2 depth map
   doppler: boolean;
+  colourGate: boolean; // opt-in candidate until the before/after visual check passes
   ghost: boolean;
   beaming: number;
   split: boolean;
@@ -99,6 +100,9 @@ uniform float uDt;                // seconds between stored frames
 uniform float uInvC;              // 1 / speed of light in s/m (0 = real light)
 uniform int uMode;                // 0 picture, 1 time map, 2 depth map
 uniform float uDoppler;           // 1 = apply Doppler colour
+uniform float uColourGate;        // 1 = suppress velocity across strong colour changes
+uniform float uGateLo;
+uniform float uGateHi;
 uniform float uGhost;             // 1 = outline the newest depth over the delayed picture
 uniform float uBeaming;           // exponent of the brightness change (1/s)^b
 uniform mat3 uRestInv;            // RGB -> weights of the three rest primaries
@@ -132,6 +136,8 @@ float depthAt(vec2 uv, float k) {
   return texture(uDepths, vec3(uv.x, 1.0 - uv.y, layerOf(k))).r * uDepthScale;
 }
 
+vec3 toLinear(vec3 c);
+
 // Rate of change of depth (m/s) at the moment the light we show left, from
 // two depth maps uVelFrames apart.
 float velAt(vec2 uv, float k) {
@@ -139,7 +145,14 @@ float velAt(vec2 uv, float k) {
   if (span < 1.0) return 0.0;
   float now = depthAt(uv, k);
   float before = depthAt(uv, k + span);
-  return (now - before) / (span * uDt); // + = moving away
+  float velocity = (now - before) / (span * uDt); // + = moving away
+  if (uColourGate > 0.5) {
+    vec3 nowColour = toLinear(texture(uFrames, vec3(uv, layerOf(k))).rgb);
+    vec3 beforeColour = toLinear(texture(uFrames, vec3(uv, layerOf(k + span))).rgb);
+    float dc = length(nowColour - beforeColour);
+    velocity *= 1.0 - smoothstep(uGateLo, uGateHi, dc);
+  }
+  return velocity;
 }
 
 // Silhouettes of things moving sideways give wild depth changes that aren't
@@ -516,6 +529,9 @@ export class Renderer {
     gl.uniform1f(this.u('uInvC'), p.invSpeed);
     gl.uniform1i(this.u('uMode'), p.mode);
     gl.uniform1f(this.u('uDoppler'), p.doppler ? 1 : 0);
+    gl.uniform1f(this.u('uColourGate'), p.colourGate ? 1 : 0);
+    gl.uniform1f(this.u('uGateLo'), 0.10);
+    gl.uniform1f(this.u('uGateHi'), 0.25);
     gl.uniform1f(this.u('uGhost'), p.ghost ? 1 : 0);
     gl.uniform1f(this.u('uBeaming'), p.beaming);
     gl.uniformMatrix3fv(this.u('uRestInv'), false, REST_INVERSE);
