@@ -18,6 +18,10 @@ import {
   speedToSlider,
   toHalf,
   wavelengthScale,
+  aberrateInverse,
+  boostDoppler,
+  flightText,
+  type Vec3,
 } from './physics';
 
 suite('colour matrices', () => {
@@ -39,6 +43,36 @@ suite('colour matrices', () => {
 });
 
 suite('Doppler', () => {
+  it('round-trips inverse aberration for non-axis boosts and keeps directions unit length', () => {
+    const beta: Vec3 = [0.2, -0.1, 0.3];
+    const inverse = beta.map(value => -value) as Vec3;
+    for (const n of [[0, 0, 1], [1, 0, 0], [0.3, 0.4, Math.sqrt(0.75)]] as Vec3[]) {
+      const displayed = aberrateInverse(n, inverse);
+      expect(Math.hypot(...displayed)).toBeCloseTo(1, 10);
+      aberrateInverse(displayed, beta).forEach((value, i) => expect(value).toBeCloseTo(n[i], 10));
+    }
+  });
+
+  it('matches axial Doppler and the forward aberration cosine law', () => {
+    expect(boostDoppler([0, 0, 1], [0, 0, 0.6])).toBeCloseTo(Math.sqrt(1.6 / 0.4), 10);
+    const cosine = 0.3, beta = 0.5;
+    const displayed = aberrateInverse([Math.sqrt(1 - cosine * cosine), 0, cosine], [0, 0, -beta]);
+    expect(displayed[2]).toBeCloseTo((cosine + beta) / (1 + beta * cosine), 10);
+    expect(boostDoppler([0.5, 0, Math.sqrt(0.75)], [0.3, 0, 0])).toBeGreaterThan(1);
+    expect(boostDoppler([-0.5, 0, Math.sqrt(0.75)], [0.3, 0, 0])).toBeLessThan(1);
+  });
+
+  it('leaves zero boost exact and composes traveller and source colour shifts', () => {
+    const direction: Vec3 = [0.3, 0.4, Math.sqrt(0.75)], grey: Vec3 = [0.5, 0.5, 0.5];
+    expect(aberrateInverse(direction, [0, 0, 0])).toEqual(direction);
+    expect(boostDoppler(direction, [0, 0, 0])).toBe(1);
+    expect(dopplerShift(grey, 0.3, 1.5, 1)).toEqual(dopplerShift(grey, 0.3, 1.5));
+    const blue = dopplerShift(grey, 0, 0, 1.3);
+    expect(blue[2]).toBeGreaterThan(blue[0]);
+    expect(() => boostDoppler(direction, [0, 0, 1])).toThrow('subluminal');
+    expect(flightText([0, 0, 0.8], 1.4)).toBe('You: 0.8 m/s forward · 0.57 of light speed · time ×1.22');
+    expect(flightText([0, 0, 0.8], Infinity)).toContain('0.00 of light speed · time ×1.00');
+  });
   it('is the identity at rest', () => {
     const out = dopplerShift([0.4, 0.5, 0.6], 0, 0);
     out.forEach((x, i) => expect(x).toBeCloseTo([0.4, 0.5, 0.6][i], 4));

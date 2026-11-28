@@ -14,6 +14,7 @@ import {
   describe,
   faceDistance,
   faceDelayText,
+  flightText,
   medianInBox,
   formatSpeed,
   lightDelay,
@@ -33,6 +34,7 @@ import { Tour, type Source } from './tour';
 import { localClipUrl, VideoClock } from './video-source';
 import { ContextRecovery, DepthRecovery, reconnect } from './recovery';
 import { DepthWarmup } from './depth-warmup';
+import { Flight } from './flight';
 
 // History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
 const BUFFER_SECONDS = 6;
@@ -61,6 +63,7 @@ const speedEl = $<HTMLElement>('speed');
 const unitEl = $<HTMLElement>('unit');
 const captionEl = $<HTMLElement>('caption');
 const faceDelayEl = $<HTMLElement>('face-delay');
+const flightEl = $<HTMLElement>('flight-readout');
 const statsEl = $<HTMLElement>('stats');
 const statusEl = $<HTMLElement>('status');
 const presetsEl = $<HTMLElement>('presets');
@@ -93,6 +96,8 @@ const state = {
 };
 
 let renderer: Renderer | null = null;
+const flight = new Flight();
+const flightKeys = new Set<string>();
 const depthWarmup = new DepthWarmup();
 let graphicsStatus = '';
 let cameraLost = false;
@@ -135,6 +140,7 @@ function setToggle(name: string, on: boolean): void {
   const btn = document.querySelector<HTMLButtonElement>(`[data-toggle="${name}"]`);
   btn?.setAttribute('aria-pressed', String(on));
   if (name === 'doppler') state.doppler = on;
+  if (name === 'fly') flight.toggle(on, performance.now());
   if (name === 'split') state.split = on;
   if (name === 'mirror') state.mirror = on;
   if (name === 'timemap' || name === 'depth') {
@@ -174,9 +180,13 @@ const tour = new Tour(
     },
     getSpeed: () => state.speed,
     setSpeed,
-    setView: ({ split, mode, doppler }) => {
+    setView: ({ split, mode, doppler, boost, boostMs }) => {
       if (split !== undefined) setToggle('split', split);
       if (doppler !== undefined) setToggle('doppler', doppler);
+      if (boost !== undefined) {
+        flight.command(boost, performance.now(), boostMs);
+        document.querySelector('[data-toggle="fly"]')?.setAttribute('aria-pressed', String(flight.enabled));
+      }
       if (mode === 0) {
         setToggle('timemap', false);
         setToggle('depth', false);
@@ -199,9 +209,13 @@ let lastInput = performance.now();
 function noteInput(): void {
   lastInput = performance.now();
 }
-window.addEventListener('pointerdown', () => {
+window.addEventListener('pointerdown', (event) => {
   noteInput();
-  if (tour.running) tour.stop();
+  if (tour.running) {
+    const keepFlight = event.target instanceof Element && Boolean(event.target.closest('[data-toggle="fly"]'));
+    tour.stop(!keepFlight);
+    if (keepFlight) flight.takeOver(performance.now());
+  }
 }, { capture: true });
 setInterval(() => {
   if (!hud.hidden && !tour.running && performance.now() - lastInput > ATTRACT_AFTER_MS) tour.start(true);
@@ -238,10 +252,15 @@ window.addEventListener('keydown', (e) => {
   noteInput();
   if (e.key.toLowerCase() === 'g') return toggleTour();
   if (tour.running) {
-    tour.stop();
+    const keepFlight = flight.enabled && ['v', 'i', 'j', 'k', 'l'].includes(e.key.toLowerCase());
+    tour.stop(!keepFlight);
+    if (keepFlight) flight.takeOver(performance.now());
     if (e.key === 'Escape') return;
   }
   const typingInRange = (e.target as HTMLElement).tagName === 'INPUT';
+  if (flight.enabled && ['i', 'j', 'k', 'l'].includes(e.key.toLowerCase()) && !typingInRange) {
+    e.preventDefault(); flightKeys.add(e.key.toLowerCase()); return;
+  }
   if (e.key === ' ') {
     e.preventDefault(); // don't also press the focused button
     return flash();
@@ -254,6 +273,7 @@ window.addEventListener('keydown', (e) => {
     case 't': return toggle('timemap');
     case 'z': return toggle('depth');
     case 'm': return toggle('mirror');
+    case 'v': return toggle('fly');
     case 'c': return toggleCalibrate();
     case 'f': return toggleFullscreen();
     case 'h': return toggleQuiet();
@@ -265,6 +285,9 @@ window.addEventListener('keydown', (e) => {
       return setSpeed(sliderToSpeed(Number(dial.value)));
   }
 });
+window.addEventListener('keyup', e => flightKeys.delete(e.key.toLowerCase()));
+window.addEventListener('blur', () => flightKeys.clear());
+document.addEventListener('visibilitychange', () => { if (document.hidden) flightKeys.clear(); });
 
 function updateReadout(): void {
   const long = !Number.isFinite(state.speed);
@@ -573,6 +596,12 @@ function loop(now: number): void {
   const dt = now - lastFrame;
   lastFrame = now;
   state.renderFps += (1000 / Math.max(1, dt) - state.renderFps) * 0.05;
+  flight.update(now, state.speed, flightKeys);
+  flightEl.hidden = !flight.active;
+  if (flight.active) {
+    const text = flightText(flight.velocity, state.speed);
+    if (flightEl.textContent !== text) flightEl.textContent = text;
+  }
   if (state.source !== 'camera' || now - state.faceSeenAt > 2000) faceDelayEl.hidden = true;
   else if (now - lastFaceDelayAt >= 500) {
     lastFaceDelayAt = now;
@@ -592,6 +621,8 @@ function loop(now: number): void {
       timeMapSeconds: Math.min(LAYERS * state.frameDt, Math.max(0.5, lightDelay(state.farMetres, state.speed))),
       flashAge: (now - state.flashAt) / 1000,
       depthScale: state.scale,
+      boost: flight.velocity,
+      hfovDegrees: state.source === 'camera' ? CAMERA_HFOV : 72,
       velocitySeconds: state.source === 'camera' ? VELOCITY_SECONDS : 0.2,
       // The test room's depth is exact; the camera's is noisy, so ignore speeds under ~2x the noise.
       deadZone: state.source === 'camera'
