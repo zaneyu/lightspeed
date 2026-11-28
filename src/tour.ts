@@ -1,4 +1,4 @@
-// The guided demo: a ~55 second script that drives the controls by itself and
+// The guided demo: a ~45 second script that drives the controls by itself and
 // tells the viewer what to do, so a judge gets the whole story even when the
 // presenter is busy. It also runs on a loop as the attract mode when nobody has
 // touched the laptop for a while.
@@ -10,7 +10,7 @@ export interface TourHost {
   source: Source;
   getSpeed(): number;
   setSpeed(speed: number): void;
-  setView(view: { split?: boolean; mode?: 0 | 1 | 2; doppler?: boolean; ghost?: boolean; boost?: number; boostMs?: number }): void;
+  setView(view: { split?: boolean; mode?: 0 | 1 | 2; doppler?: boolean; ghost?: boolean }): void;
   flash(): void;
 }
 
@@ -25,15 +25,13 @@ interface Step {
   split?: boolean;
   mode?: 0 | 1 | 2;
   ghost?: boolean;
-  boost?: number;
-  boostMs?: number;
   flashes?: number[]; // ms into the step
 }
 
 const WALKING = 1.4;
 
 const STEPS: Step[] = [
-  { title: 'This is real light.', body: 'Everything you see here is about 10 nanoseconds old.', ms: 4500, speed: Infinity, split: false, mode: 0, boost: 0 },
+  { title: 'This is real light.', body: 'Everything you see here is about 10 nanoseconds old.', ms: 4500, speed: Infinity, split: false, mode: 0 },
   { title: 'Now light crawls at walking pace.', body: '1.4 metres a second. The far side of the room is now seconds in the past.', ms: 6000, sweepTo: WALKING },
   {
     title: 'Wave at the camera.',
@@ -57,10 +55,7 @@ const STEPS: Step[] = [
     flashes: [300],
   },
   { title: 'Left: real light. Right: slow light.', body: 'The same flash, seen at two speeds of light.', ms: 7000, split: true, flashes: [800] },
-  { title: 'Now walk into the room at 0.8 m/s.', body: 'At this speed of light, a stroll is relativistic: the room crowds ahead and turns blue.',
-    scene: { title: 'Fly through the room at 0.8 m/s.', body: 'At this speed of light, a stroll is relativistic: the room crowds ahead and turns blue.' },
-    ms: 7000, speed: WALKING, boost: 0.8, boostMs: 2000 },
-  { title: 'How old is each pixel?', body: 'Blue is light from now. Red set off seconds ago.', ms: 6500, split: false, mode: 1, boost: 0 },
+  { title: 'How old is each pixel?', body: 'Blue is light from now. Red set off seconds ago.', ms: 6500, split: false, mode: 1 },
 ];
 
 const SWEEP_MS = 3000;
@@ -106,7 +101,7 @@ export class Tour {
     this.index = -1;
     this.el.hidden = true;
     if (reset) {
-      this.host.setView({ split: false, mode: 0, doppler: true, ghost: false, boost: 0 });
+      this.host.setView({ split: false, mode: 0, doppler: true, ghost: false });
       this.host.setSpeed(WALKING);
     }
     this.onChange(false);
@@ -123,7 +118,7 @@ export class Tour {
     const speed = this.host.source === 'scene' && step.scene?.speed !== undefined ? step.scene.speed : step.speed;
     if (speed !== undefined) this.host.setSpeed(speed);
     if (step.sweepTo !== undefined) this.sweepFrom = speedToSlider(this.host.getSpeed());
-    this.host.setView({ split: step.split, mode: step.mode, doppler: true, boost: step.boost, boostMs: step.boostMs,
+    this.host.setView({ split: step.split, mode: step.mode, doppler: true,
       ghost: this.host.source === 'camera' && step.ghost === true });
   }
 

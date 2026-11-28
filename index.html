@@ -27,8 +27,6 @@
       <section class="readout" aria-live="off">
         <p class="speed"><span id="speed" class="speed-value">3.0</span><span id="unit" class="speed-unit">m/s</span></p>
         <p id="caption" class="caption"></p>
-        <p id="face-delay" class="face-delay" hidden></p>
-        <p id="flight-readout" class="flight-readout" hidden></p>
       </section>
 
       <section class="dial" aria-label="Speed of light">
@@ -52,7 +50,6 @@
         <button class="toggle" type="button" data-toggle="depth" aria-pressed="false"><span class="led" aria-hidden="true"></span>Show depth<kbd>Z</kbd></button>
         <button class="toggle" type="button" data-toggle="mirror" aria-pressed="true"><span class="led" aria-hidden="true"></span>Mirror<kbd>M</kbd></button>
         <button class="toggle" type="button" data-toggle="ghost" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9V5h4M15 5h4v4M19 15v4h-4M9 19H5v-4" /><circle cx="12" cy="12" r="4" /></svg>Show now<kbd>N</kbd></button>
-        <button class="toggle" type="button" data-toggle="fly" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 17-8-4-8 4 8-17Zm0 0v13" /></svg>Fly<kbd>V</kbd></button>
         <button class="toggle" type="button" data-action="calibrate" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>Calibrate depth<kbd>C</kbd></button>
         <button class="toggle" type="button" data-action="fullscreen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>Full screen<kbd>F</kbd></button>
         <button class="toggle" type="button" data-action="hide"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z" /><circle cx="12" cy="12" r="2.5" /></svg>Hide controls<kbd>H</kbd></button>

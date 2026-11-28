@@ -10,7 +10,7 @@
 // - Depth is in metres (half floats). Radial velocity > 0 means receding.
 // - The colour maths here is mirrored in physics.ts (dopplerShift, spectralRgb)
 //   so it can be unit-tested. Change both together.
-import { REST_INVERSE, RETARDED_THICKNESS_M, type Vec3 } from './physics';
+import { REST_INVERSE } from './physics';
 
 export interface RenderParams {
   invSpeed: number; // 1 / c in s/m; 0 = real light
@@ -26,8 +26,6 @@ export interface RenderParams {
   depthScale: number; // multiplies every stored depth at render time (face auto-scale; 1 = as stored)
   velocitySeconds: number; // time span of the depth difference that gives radial velocity
   deadZone: number; // radial speeds below this (m/s) count as depth-model noise
-  boost: Vec3; // traveller velocity: x right, y up, z into scene, m/s
-  hfovDegrees: number;
 }
 
 // Fullscreen triangle generated from gl_VertexID: no vertex buffers needed.
@@ -112,8 +110,6 @@ uniform float uFlashAge;          // seconds since a flash left the camera (larg
 uniform float uDepthScale;        // applied at render time, so changing it never looks like motion
 uniform float uDeadZone;          // m/s of radial speed ignored as depth-model noise
 uniform sampler2D uNoise;         // per-pixel depth jitter (m/s at scale 1), top row first
-uniform vec3 uBoost;
-uniform vec2 uTanHalf;            // half-FOV tangents after the displayed cover crop
 
 in vec2 vUv;
 out vec4 outColor;
@@ -197,69 +193,23 @@ vec3 turbo(float x) {
 
 void main() {
   vec2 uv = (vUv - 0.5) * uScale + 0.5;
+  if (uMirror > 0.5) uv.x = 1.0 - uv.x;
   bool realSide = uSplit > 0.5 && vUv.x < 0.5;
   float invC = realSide ? 0.0 : uInvC;
-  float boostFrequency = 1.0;
-  vec3 boostBeta = uBoost * invC;
-  float boost2 = dot(boostBeta, boostBeta);
-  // Preserve the original UV operations when boost is zero.
-  if (boost2 > 0.0) {
-    if (boost2 > 0.81) { boostBeta *= 0.9 / sqrt(boost2); boost2 = 0.81; }
-    vec3 nPrime = normalize(vec3((2.0 * vUv - 1.0) * uTanHalf, 1.0));
-    float gamma = inversesqrt(1.0 - boost2);
-    float projection = dot(nPrime, boostBeta);
-    float denominator = gamma * (1.0 - projection);
-    vec3 n = (nPrime + (((gamma - 1.0) * projection / boost2) - gamma) * boostBeta) / denominator;
-    boostFrequency = 1.0 / denominator;
-    uv = 0.5 + 0.5 * n.xy / max(n.z, 1e-6) / uTanHalf * uScale;
-    if (n.z <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
-      float hatch = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 12.0));
-      outColor = vec4(vec3(0.025 + 0.015 * hatch), 1.0);
-      return;
-    }
-  }
-  if (uMirror > 0.5) uv.x = 1.0 - uv.x;
 
   gMaxK = float(max(uCount - 1, 0));
   float framesPerMetre = invC / uDt;
 
-  // March from now into history and choose the first visible crossing. Starting
-  // a fixed point on today's background can skip a near hand that has moved on.
+  // The light reaching us now left the object when it was at distance z,
+  // which depends on where it was then: iterate to the fixed point.
   float z = depthAt(uv, 0.0);
   float k = 0.0;
-  float wanted = 0.0;
-  if (framesPerMetre > 0.0 && z > 0.0) {
-    float previousK = 0.0;
-    float previousG = z * framesPerMetre;
-    float stepK = max(2.0, gMaxK / 96.0);
-    bool found = false;
-    for (int tap = 1; tap <= 96; tap++) {
-      float currentK = min(float(tap) * stepK, gMaxK);
-      float currentG = depthAt(uv, currentK) * framesPerMetre - currentK;
-      // Reject a late jump to an object the photon has already passed. Share
-      // the 0.3 m slab tolerance with the CPU reference, plus one march step.
-      if (previousG > 0.0 && currentG <= 0.0 && currentG >= -(${RETARDED_THICKNESS_M.toFixed(1)} * framesPerMetre + stepK)) {
-        float interpolated = previousK + (currentK - previousK) * previousG / (previousG - currentG);
-        k = clamp(depthAt(uv, interpolated) * framesPerMetre, previousK, currentK);
-        wanted = k;
-        found = true;
-        break;
-      }
-      previousK = currentK;
-      previousG = currentG;
-      if (currentK >= gMaxK) break;
-    }
-    if (!found) {
-      // Preserve the old three-iteration result, including wanted and its
-      // horizon fade, if the bounded march finds no plausible crossing.
-      for (int i = 0; i < 3; i++) {
-        k = min(z * framesPerMetre, gMaxK);
-        z = depthAt(uv, k);
-      }
-      wanted = z * framesPerMetre;
-      k = min(wanted, gMaxK);
-    } else z = depthAt(uv, k);
+  for (int i = 0; i < 3; i++) {
+    k = min(z * framesPerMetre, gMaxK);
+    z = depthAt(uv, k);
   }
+  float wanted = z * framesPerMetre;
+  k = min(wanted, gMaxK);
 
   float k0 = floor(k);
   vec3 c0 = texture(uFrames, vec3(uv, layerOf(k0))).rgb;
@@ -270,7 +220,7 @@ void main() {
   // wavelength by s, and recombine. At rest (s = 1) this is the identity.
   if (uDoppler > 0.5 && invC > 0.0) {
     float beta = clamp(radialVelocity(uv, k) * invC, -0.95, 0.95);
-    float s = sqrt((1.0 + beta) / (1.0 - beta)) / boostFrequency;
+    float s = sqrt((1.0 + beta) / (1.0 - beta));
     vec3 weights = uRestInv * lin;
     mat3 shifted = mat3(spectral(600.0 * s), spectral(545.0 * s), spectral(450.0 * s));
     vec3 moved = max(shifted * weights, 0.0);
@@ -511,7 +461,7 @@ export class Renderer {
 
   render(p: RenderParams): void {
     const gl = this.gl;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.round(this.canvas.clientWidth * dpr);
     const h = Math.round(this.canvas.clientHeight * dpr);
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -550,9 +500,6 @@ export class Renderer {
     gl.uniform1f(this.u('uVelFrames'), Math.max(2, Math.round(p.velocitySeconds / p.frameDt)));
     gl.uniform1f(this.u('uDepthScale'), p.depthScale);
     gl.uniform1f(this.u('uDeadZone'), p.deadZone);
-    gl.uniform3f(this.u('uBoost'), p.boost[0], p.boost[1], p.boost[2]);
-    const tanX = Math.tan(p.hfovDegrees * Math.PI / 360);
-    gl.uniform2f(this.u('uTanHalf'), tanX * scale[0], tanX / imageAspect * scale[1]);
     gl.uniform2f(this.u('uScale'), scale[0], scale[1]);
     gl.uniform1f(this.u('uMirror'), p.mirror ? 1 : 0);
     gl.uniform1f(this.u('uSplit'), p.split ? 1 : 0);
