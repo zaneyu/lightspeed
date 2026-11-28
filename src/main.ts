@@ -9,8 +9,11 @@
 import './style.css';
 import {
   DepthCalibrator,
+  alignAffine,
   SPEED_PRESETS,
   describe,
+  faceDistance,
+  medianInBox,
   formatSpeed,
   lightDelay,
   quantile,
@@ -21,13 +24,27 @@ import {
   toHalfArray,
 } from './physics';
 import { Renderer, type RenderParams } from './renderer';
-import { SyntheticScene } from './synthetic';
+import type { SceneIn, SceneOut } from './synthetic.worker';
 import type { WorkerIn, WorkerOut } from './depth.worker';
+import { FaceFinder } from './face';
+import { Tour, type Source } from './tour';
 
 // History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
 const BUFFER_SECONDS = 6;
 const NOMINAL_FPS = 30;
 const LAYERS = BUFFER_SECONDS * NOMINAL_FPS;
+// Temporal smoothing of the camera's depth maps (1 = none). Lower is steadier but lags.
+const DEPTH_SMOOTHING = 0.5;
+// Radial velocity comes from depth this many seconds apart. Depth arrives at ~10 fps,
+// so this spans several depth maps rather than one jump between two.
+const VELOCITY_SECONDS = 0.35;
+
+// With nobody touching the laptop for this long, the guided demo starts on a loop.
+const ATTRACT_AFTER_MS = 45_000;
+// Horizontal field of view of the webcam, for the face-distance estimate.
+// MacBook FaceTime HD cameras are roughly 65-68 degrees; override with ?fov=.
+const params = new URLSearchParams(location.search);
+const CAMERA_HFOV = Number(params.get('fov')) || 66;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -44,10 +61,17 @@ const presetsEl = $<HTMLElement>('presets');
 const calibrateEl = $<HTMLElement>('calibrate');
 const nearInput = $<HTMLInputElement>('near');
 const farInput = $<HTMLInputElement>('far');
+const autoScaleInput = $<HTMLInputElement>('auto-scale');
+const faceOut = $<HTMLElement>('face-out');
 
 /** Everything the UI controls; read by the render loop every frame. */
 const state = {
-  speed: 3,
+  speed: 1.4, // walking pace: at a crowded table the background is only 2-4 m away
+  source: 'scene' as Source,
+  flashAt: -Infinity, // performance.now() when the last flash left the camera
+  scale: 1, // depth scale from the face (1 = the sliders as set)
+  faceMetres: NaN,
+  depthNoise: 0, // typical apparent depth speed of still things (m/s), camera only
   doppler: true,
   split: false,
   mode: 0 as RenderParams['mode'],
@@ -123,10 +147,59 @@ function toggleQuiet(): void {
   hud.classList.toggle('quiet');
 }
 
+function flash(): void {
+  state.flashAt = performance.now();
+}
+
+const tour = new Tour(
+  {
+    get source() {
+      return state.source;
+    },
+    getSpeed: () => state.speed,
+    setSpeed,
+    setView: ({ split, mode, doppler }) => {
+      if (split !== undefined) setToggle('split', split);
+      if (doppler !== undefined) setToggle('doppler', doppler);
+      if (mode === 0) {
+        setToggle('timemap', false);
+        setToggle('depth', false);
+      } else if (mode === 1) setToggle('timemap', true);
+      else if (mode === 2) setToggle('depth', true);
+    },
+    flash,
+  },
+  $('tour'),
+  (running) => hud.classList.toggle('touring', running),
+);
+
+function toggleTour(): void {
+  if (tour.running) tour.stop();
+  else tour.start(false);
+}
+
+// Attract mode: any key or click stops it and hands the controls back.
+let lastInput = performance.now();
+function noteInput(): void {
+  lastInput = performance.now();
+}
+window.addEventListener('pointerdown', () => {
+  noteInput();
+  if (tour.running) tour.stop();
+}, { capture: true });
+setInterval(() => {
+  if (!hud.hidden && !tour.running && performance.now() - lastInput > ATTRACT_AFTER_MS) tour.start(true);
+}, 1000);
+
+// Clicking the picture itself fires a flash.
+view.addEventListener('click', flash);
+
 document.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach((b) => b.addEventListener('click', () => toggle(b.dataset.toggle!)));
 document.querySelector('[data-action="calibrate"]')!.addEventListener('click', toggleCalibrate);
 document.querySelector('[data-action="fullscreen"]')!.addEventListener('click', toggleFullscreen);
 document.querySelector('[data-action="hide"]')!.addEventListener('click', toggleQuiet);
+document.querySelector('[data-action="flash"]')!.addEventListener('click', flash);
+document.querySelector('[data-action="tour"]')!.addEventListener('click', toggleTour);
 
 function syncCalibration(): void {
   state.near = Number(nearInput.value);
@@ -134,13 +207,29 @@ function syncCalibration(): void {
   $('near-out').textContent = `${state.near.toFixed(2)} m`;
   $('far-out').textContent = `${state.far.toFixed(1)} m`;
 }
+autoScaleInput.addEventListener('change', () => {
+  if (autoScaleInput.checked) return;
+  state.scale = 1;
+  state.faceMetres = NaN;
+  faceOut.textContent = '';
+});
 nearInput.addEventListener('input', syncCalibration);
 farInput.addEventListener('input', syncCalibration);
 syncCalibration();
 
 window.addEventListener('keydown', (e) => {
   if (hud.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+  noteInput();
+  if (e.key.toLowerCase() === 'g') return toggleTour();
+  if (tour.running) {
+    tour.stop();
+    if (e.key === 'Escape') return;
+  }
   const typingInRange = (e.target as HTMLElement).tagName === 'INPUT';
+  if (e.key === ' ') {
+    e.preventDefault(); // don't also press the focused button
+    return flash();
+  }
   const preset = SPEED_PRESETS.find((p) => p.key === e.key);
   if (preset) return setSpeed(preset.speed);
   switch (e.key.toLowerCase()) {
@@ -167,16 +256,41 @@ function updateReadout(): void {
   speedEl.classList.toggle('long', long);
   unitEl.textContent = 'm/s';
   let caption = describe(state.speed, state.farMetres);
-  if (lightDelay(state.farMetres, state.speed) > BUFFER_SECONDS) {
-    caption += ` We only remember ${BUFFER_SECONDS} seconds, so older light is shown faded.`;
+  // The buffer holds a fixed number of frames, so a slow camera remembers longer.
+  const memory = LAYERS * state.frameDt;
+  if (lightDelay(state.farMetres, state.speed) > memory) {
+    caption += ` We only remember ${memory.toFixed(0)} seconds, so older light is shown faded.`;
   }
   captionEl.textContent = caption;
 }
 
 // ---------- Sources ----------
 
+// ?upsample=0 turns off the colour-guided depth upsample, for comparison.
 function makeRenderer(spec: ConstructorParameters<typeof Renderer>[1]): Renderer {
-  return new Renderer(view, spec);
+  return new Renderer(view, spec, params.get('upsample') !== '0');
+}
+
+/**
+ * Depth noise: how fast depth appears to change in the typical pixel. Most of a
+ * table scene is still, so the median apparent speed is the model's jitter. The
+ * Doppler dead zone sits above it, so still walls stay their own colour.
+ */
+function noteDepthNoise(prev: Float32Array, next: Float32Array, dt: number, perPixel: Float32Array): void {
+  if (dt <= 0 || dt > 1) return;
+  // Per pixel: a slow average (~3 s) of apparent speed, capped so a person
+  // passing through barely raises it, while a patch that flickers all the time does.
+  for (let i = 0; i < prev.length; i++) {
+    const v = Math.min(0.8, Math.abs(next[i] - prev[i]) / dt);
+    perPixel[i] += (v - perPixel[i]) * 0.03;
+  }
+  const stride = 7;
+  const n = Math.floor(prev.length / stride);
+  const speeds = new Float32Array(n);
+  for (let i = 0; i < n; i++) speeds[i] = Math.abs(next[i * stride] - prev[i * stride]) / dt;
+  speeds.sort();
+  const typical = speeds[Math.floor(n * 0.5)] * state.scale;
+  state.depthNoise += (typical - state.depthNoise) * 0.1;
 }
 
 /** Camera source: sets up the Renderer, the depth worker and a per-video-frame callback. */
@@ -206,8 +320,21 @@ async function startCamera(): Promise<void> {
   const depthMetres = new Float32Array(depthWidth * depthHeight).fill(state.near);
   const scratch = new Float32Array(depthWidth * depthHeight);
   const depthHalf = new Uint16Array(depthWidth * depthHeight).fill(toHalf(state.near));
-  const calibrator = new DepthCalibrator();
+  const calibrator = new DepthCalibrator(0.05); // slow: alignAffine already handles frame-to-frame flicker
+  const steadyDisparity = new Float32Array(depthWidth * depthHeight);
+  const noiseMap = new Float32Array(depthWidth * depthHeight);
+  const noiseHalf = new Uint16Array(depthWidth * depthHeight);
   let haveDepth = false;
+  let lastDisparity: Float32Array | null = null;
+  let finder: FaceFinder | null = null;
+  let lastFaceAt = 0;
+  FaceFinder.create(new URL(import.meta.env.BASE_URL, location.href).href)
+    .then((f) => (finder = f))
+    .catch((err) => {
+      autoScaleInput.checked = false;
+      autoScaleInput.disabled = true;
+      faceOut.textContent = `Face finder failed to load (${err instanceof Error ? err.message : err}). Use the sliders.`;
+    });
   // Backpressure: only one inference in flight. Starts true until the model is ready.
   let busy = true;
   let lastDepthAt = 0;
@@ -229,29 +356,59 @@ async function startCamera(): Promise<void> {
       statusEl.textContent = `Depth model failed: ${msg.message}. Showing the camera with flat depth; try the test room instead.`;
       busy = true;
     } else if (msg.type === 'depth') {
+      // Cancel the model's whole-frame flicker against the previous (aligned) map.
+      if (haveDepth) alignAffine(msg.data, steadyDisparity, msg.data);
+      steadyDisparity.set(msg.data);
+      lastDisparity = msg.data;
+      // Stored at scale 1; the face scale is applied in the shader (see RenderParams.depthScale).
       calibrator.toMetres(msg.data, scratch, state.near, state.far);
-      if (haveDepth) smoothInto(depthMetres, scratch, 0.6);
-      else depthMetres.set(scratch);
+      const now = performance.now();
+      if (haveDepth) {
+        if (lastDepthAt) {
+          noteDepthNoise(depthMetres, scratch, (now - lastDepthAt) / 1000, noiseMap);
+          toHalfArray(noiseMap, noiseHalf);
+          r.setNoise(noiseHalf);
+        }
+        smoothInto(depthMetres, scratch, DEPTH_SMOOTHING);
+      } else depthMetres.set(scratch);
       haveDepth = true;
       toHalfArray(depthMetres, depthHalf);
-      state.farMetres = quantile(depthMetres, 0.95);
-      const now = performance.now();
+      state.farMetres = quantile(depthMetres, 0.95) * state.scale;
       if (lastDepthAt) state.depthFps += (1000 / (now - lastDepthAt) - state.depthFps) * 0.2;
       lastDepthAt = now;
       busy = false;
     }
   };
 
+  // Auto-scale: the depth model's metres are only relative. A face whose eyes are
+  // N pixels apart is a known distance away, so stretch the whole map until the
+  // face sits there. Only the overall scale changes; the sliders keep the shape.
+  function updateScaleFromFace(face: ReturnType<FaceFinder['find']>, disparity: Float32Array): void {
+    if (!face) return;
+    const metres = faceDistance(face.eyeGapPx, video.videoWidth, CAMERA_HFOV);
+    const d = medianInBox(disparity, depthWidth, depthHeight, face.box.x0, face.box.y0, face.box.x1, face.box.y1);
+    const unscaled = calibrator.metresAt(d, state.near, state.far);
+    if (!Number.isFinite(metres) || !Number.isFinite(unscaled) || metres < 0.2 || metres > 4) return;
+    const target = Math.min(5, Math.max(0.25, metres / unscaled));
+    state.scale += (target - state.scale) * 0.25;
+    state.faceMetres = metres;
+  }
+
   // requestVideoFrameCallback fires once per real camera frame; its mediaTime
   // gives the true frame interval, which sets how many seconds a layer is worth.
   let lastMediaTime = -1;
   const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
+    // _now is the frame's presentation time in ms; it also timestamps face detection.
     if (lastMediaTime >= 0) {
       const dt = meta.mediaTime - lastMediaTime;
       if (dt > 1 / 120 && dt < 0.2) state.frameDt += (dt - state.frameDt) * 0.05;
     }
     lastMediaTime = meta.mediaTime;
     r.pushFrame(video, depthHalf);
+    if (finder && autoScaleInput.checked && lastDisparity && _now - lastFaceAt > 200) {
+      lastFaceAt = _now;
+      updateScaleFromFace(finder.find(video, _now), lastDisparity);
+    }
     if (!busy) {
       busy = true;
       createImageBitmap(video, { resizeWidth: depthWidth, resizeHeight: depthHeight, resizeQuality: 'medium' })
@@ -263,39 +420,33 @@ async function startCamera(): Promise<void> {
   video.requestVideoFrameCallback(onFrame);
 }
 
-/** Test-room source: a ray-traced room with exact depth, on a fixed 30 fps simulation clock. */
+/** Test-room source: a ray-traced room with exact depth, rendered in a worker on a fixed 30 fps simulation clock. */
 function startScene(): void {
-  const scene = new SyntheticScene(480, 270, 192, 108);
-  const r = makeRenderer({ frameWidth: 640, frameHeight: 360, depthWidth: 192, depthHeight: 108, layers: LAYERS });
+  const [fw, fh, dw, dh] = [480, 270, 192, 108];
+  const r = makeRenderer({ frameWidth: 640, frameHeight: 360, depthWidth: dw, depthHeight: dh, layers: LAYERS });
   renderer = r;
   state.mirror = false;
   setToggle('mirror', false);
   state.device = 'exact (test room)';
   state.frameDt = 1 / NOMINAL_FPS;
+  state.farMetres = 8;
   calibrateEl.hidden = true;
   document.querySelector<HTMLElement>('[data-action="calibrate"]')!.hidden = true;
 
-  const depthHalf = new Uint16Array(192 * 108);
-  let frame = 0;
-  let next = performance.now();
-  const tick = () => {
+  const depthHalf = new Uint16Array(dw * dh);
+  const worker = new Worker(new URL('./synthetic.worker.ts', import.meta.url), { type: 'module' });
+  let lastAt = 0;
+  worker.onmessage = (e: MessageEvent<SceneOut>) => {
+    const { bitmap, depth } = e.data;
+    toHalfArray(depth, depthHalf);
+    r.pushFrame(bitmap, depthHalf);
+    bitmap.close();
+    worker.postMessage({ type: 'ack' } satisfies SceneIn);
     const now = performance.now();
-    // Fixed 30 fps simulation clock; catch up at most a couple of frames.
-    let steps = 0;
-    while (now >= next && steps < 2) {
-      scene.render(frame / NOMINAL_FPS);
-      toHalfArray(scene.depth, depthHalf);
-      r.pushFrame(scene.canvas, depthHalf);
-      frame++;
-      next += 1000 / NOMINAL_FPS;
-      steps++;
-    }
-    if (now - next > 200) next = now;
-    state.farMetres = 8;
-    state.depthFps = NOMINAL_FPS;
-    requestAnimationFrame(tick);
+    if (lastAt) state.depthFps += (1000 / (now - lastAt) - state.depthFps) * 0.1;
+    lastAt = now;
   };
-  tick();
+  worker.postMessage({ type: 'init', width: fw, height: fh, depthWidth: dw, depthHeight: dh, fps: NOMINAL_FPS } satisfies SceneIn);
 }
 
 // ---------- Main loop ----------
@@ -316,7 +467,12 @@ function loop(now: number): void {
       beaming: 1.5,
       split: state.split,
       mirror: state.mirror,
-      timeMapSeconds: Math.min(BUFFER_SECONDS, Math.max(0.5, lightDelay(state.farMetres, state.speed))),
+      timeMapSeconds: Math.min(LAYERS * state.frameDt, Math.max(0.5, lightDelay(state.farMetres, state.speed))),
+      flashAge: (now - state.flashAt) / 1000,
+      depthScale: state.scale,
+      velocitySeconds: state.source === 'camera' ? VELOCITY_SECONDS : 0.2,
+      // The test room's depth is exact; the camera's is noisy, so ignore speeds under ~2x the noise.
+      deadZone: state.source === 'camera' ? Math.min(0.6, Math.max(0.12, 2 * state.depthNoise)) : 0.12,
     });
     if (now - lastStats > 400) {
       lastStats = now;
@@ -324,9 +480,16 @@ function loop(now: number): void {
       const memory = renderer.bufferSeconds(state.frameDt);
       statsEl.textContent = [
         `Depth ${Math.round(state.depthFps)} fps, ${state.device || 'loading'}`,
-        `Memory ${memory.toFixed(1)} of ${BUFFER_SECONDS} s`,
+        `Memory ${memory.toFixed(1)} s`,
         `Picture ${Math.round(state.renderFps)} fps`,
+        ...(state.source === 'camera' ? [`Depth noise ${state.depthNoise.toFixed(2)} m/s`] : []),
       ].join('\n');
+      if (state.source === 'camera') {
+        const scaleText = autoScaleInput.checked && Number.isFinite(state.faceMetres)
+          ? `Face ${state.faceMetres.toFixed(2)} m away, depth scale ×${state.scale.toFixed(2)}`
+          : autoScaleInput.checked ? 'Looking for a face to set the scale…' : '';
+        if (faceOut.textContent !== scaleText && !autoScaleInput.disabled) faceOut.textContent = scaleText;
+      }
     }
   }
   requestAnimationFrame(loop);
@@ -336,6 +499,7 @@ async function begin(source: 'camera' | 'scene'): Promise<void> {
   const buttons = start.querySelectorAll<HTMLButtonElement>('button');
   buttons.forEach((b) => (b.disabled = true));
   $('start-error').textContent = '';
+  state.source = source;
   try {
     if (source === 'camera') await startCamera();
     else startScene();
@@ -357,5 +521,5 @@ $('use-camera').addEventListener('click', () => void begin('camera'));
 $('use-scene').addEventListener('click', () => void begin('scene'));
 
 // ?source=scene or ?source=camera skips the start screen (handy for agents and demos).
-const requested = new URLSearchParams(location.search).get('source');
+const requested = params.get('source');
 if (requested === 'scene' || requested === 'camera') void begin(requested);

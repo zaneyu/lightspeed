@@ -4,7 +4,7 @@ Read this before changing anything. `README.md` is the human-facing pitch and se
 
 ## What it is
 
-A live camera where light travels at ~3 m/s. Each pixel is shown as it was when its light left the scene (delay = depth / c), with relativistic Doppler colour from motion towards or away from the camera. It is a CamHack 2026 ("Out of sync") entry and runs fully offline in the browser.
+A live camera where light travels at walking pace (1.4 m/s by default). Each pixel is shown as it was when its light left the scene (delay = depth / c), with relativistic Doppler colour from motion towards or away from the camera. It is a CamHack 2026 ("Out of sync") entry and runs fully offline in the browser.
 
 ## Commands
 
@@ -29,9 +29,13 @@ npm run build       # typecheck + vite build -> dist/ (~100 MB, includes model)
 | `src/depth.worker.ts` | Depth Anything V2 Small via `@huggingface/transformers` in a worker, on WebGPU, falling back to wasm |
 | `src/physics.ts` | Pure maths: speed dial mapping, Doppler, CIE colour, matrices, depth calibration, half floats, caption text. **CPU mirror of the shader colour maths.** |
 | `src/physics.test.ts` | Unit tests for `physics.ts` |
-| `src/synthetic.ts` | JS ray tracer for the test room: two clocks (near and far, 10 s per turn), a sphere swinging in depth (the Doppler showcase), a sideways sphere, a ring of 8 |
+| `src/synthetic.ts` | JS ray tracer for the test room: two clocks (near and far, 10 s per turn), a sphere swinging in depth (the Doppler showcase), a sideways sphere, a ring of 8. Renders to an `OffscreenCanvas` |
+| `src/synthetic.worker.ts` | Runs the test room in a worker on a fixed 30 fps simulation clock; posts flipped `ImageBitmap`s plus exact depth |
+| `src/face.ts` | MediaPipe BlazeFace (CPU, local files) → eye gap in pixels and an eyes-to-mouth box, for the depth auto-scale |
+| `src/tour.ts` | The guided demo and attract loop: timed steps that drive the dial, toggles and flash, with camera and test-room wording |
+| `DEMO.md` | The presenter's 60-second script and answers to likely judge questions |
 | `index.html`, `src/style.css` | UI: start screen and HUD. The design language is true black with the spectrum gradient as the identity, a giant tabular speed readout, 44 px targets, `aria-pressed` toggles |
-| `scripts/fetch-assets.mjs` | Fetches the offline assets (idempotent) |
+| `scripts/fetch-assets.mjs` | Fetches the offline assets (idempotent): ORT and MediaPipe wasm into `public/ort` and `public/mediapipe`, the depth model and `blaze_face_short_range.tflite` into `public/models` |
 
 ## Conventions that must stay consistent
 
@@ -43,22 +47,37 @@ npm run build       # typecheck + vite build -> dist/ (~100 MB, includes model)
 6. **Shader colour maths is mirrored in `physics.ts`** (`spectralRgb`, `shiftedPrimaries`, `dopplerShift`, and `REST_INVERSE`, which is uploaded as `uRestInv`). If you change the fold, the primaries or the brightness handling in GLSL, change the TS and the tests too.
 7. **Offline only.** `env.allowRemoteModels = false`, and the ORT `wasmPaths` point at `public/ort/`. Do not add CDN fetches: the venue Wi-Fi is unreliable and "no video leaves this laptop" is part of the pitch.
 8. **Backpressure.** At most one depth inference is in flight (the `busy` flag in `startCamera`). Frames keep using the last depth map until a new one arrives.
+9. **Depth is stored at scale 1.** The face auto-scale (`state.scale`) is applied in the shader as `uDepthScale`. Never bake it into stored depth, or every change of scale shows up as radial velocity across the whole picture (this happened, and the room flickered red and blue).
+10. **Depth storage resolution.** With `EXT_color_buffer_float`, `pushFrame` upsamples each depth map to the colour resolution (`UPSAMPLE` shader, joint bilateral 4×4) into the history array. `uDepthTexel` still describes the model's texel size, which the velocity taps use. `?upsample=0` stores the raw low-resolution map instead.
+11. **ImageBitmaps ignore `UNPACK_FLIP_Y`.** The test-room worker flips with `createImageBitmap(..., {imageOrientation: 'flipY'})` instead. The camera path uploads the `<video>` element, which does honour the flag.
 
 ## Physics in one paragraph
 
-For each pixel, solve `k = z(k) / c / dt` by 3 fixed-point iterations: the light arriving now left the object when it was at distance `z`, which depends on when. Blend frames `floor(k)` and `floor(k)+1`. Velocity is `(depth(k) - depth(k+span)) / (span·dt)` over ~0.2 s, taking the median of 5 taps 3 depth texels apart so that silhouettes of sideways motion don't count, with a 0.12 m/s dead zone. Then:
+For each pixel, solve `k = z(k) / c / dt` by 3 fixed-point iterations: the light arriving now left the object when it was at distance `z`, which depends on when. Blend frames `floor(k)` and `floor(k)+1`. Velocity is `(depth(k) - depth(k+span)) / (span·dt)` over 0.35 s on the camera (0.2 s in the test room). It is the median of 5 taps 3 depth texels apart, so silhouettes of sideways motion don't count. A dead zone sits under it:
+- camera: `max(0.12, 2 × measured median depth noise)`, capped at 0.6 m/s, raised per pixel to `2 × uNoise` where that pixel's depth chronically flickers;
+- test room: 0.12 m/s.
+
+Then:
 - Doppler scale `s = sqrt((1+β)/(1−β))`, with β clamped to ±0.95.
 - The colour is decomposed into primaries at 600/545/450 nm, each primary's wavelength is multiplied by `s`, then folded into 415–685 nm with `550 + 135·tanh((λ−550)/135)` so it never goes black.
 - Recombine through the CIE 1931 fit to linear sRGB, rescale to the original luminance (capped at ×4), then multiply by beaming `(1/s)^1.5` and soft-clip.
 - Light older than the buffer ("beyond the horizon") is desaturated and darkened.
+- Flash: `sinceHit = flashAge − k·dt − z/c`. The pixel glows for `sinceHit` in [0, ~1 s] (decay constant 0.6 s), so the band appears at `2z/c`.
+
+Camera depth pipeline (main.ts): worker disparity → `alignAffine` to the previous frame (cancels global flicker) → `DepthCalibrator(0.05)` → noise estimate → EMA (`DEPTH_SMOOTHING` 0.5) → half floats → `pushFrame`.
 
 ## Known issues and open work (pick from here)
 
-- **Camera mode is untested end to end.** It was only checked in a pane without a camera. First job on a real laptop: run `?source=camera` and check orientation (mirror on by default), depth fps in the stats, and that the caption's "back of the room" distance is sensible.
-- **Jagged edges on fast sideways motion** at low c: the depth map is low resolution (192×108 test room, 392×~224 camera) and LINEAR filtering doesn't hide the staircase. Ideas: a joint bilateral upsample of depth guided by the colour frame, or a higher depth resolution on WebGPU.
-- **Test room cost:** ~29 ms per frame on the main thread (480×270 colour + 192×108 depth rays). Moving `SyntheticScene` to a worker or OffscreenCanvas would free the main thread.
-- **Depth calibration is manual** (the `C` panel). An auto-calibration from a known object, such as a face at an assumed width, would make the "seconds in the past" caption more honest.
-- **Depth flicker** from the monocular model: the EMA in `main.ts` (`smoothInto`, alpha 0.6) and `DepthCalibrator.smoothing` trade lag against stability. The Doppler dead zone (0.12 m/s) hides most of it.
+- **Tested on a real camera** on 28 Nov 2026: a MacBook webcam in Chrome with WebGPU. Results:
+  - Depth ran at 9–12 fps; the camera gave only ~14 fps in dim indoor light, so the buffer held ~13 s.
+  - Depth noise was 0.42 m/s before `alignAffine` and 0.13–0.16 m/s after.
+  - Face auto-scale gave a plausible 0.35 m for a face leaning in to the laptop.
+  - Good lighting at the venue raises the camera frame rate; check the stats.
+- **Slow motion shows no Doppler**: anything slower than the dead zone (~0.3 m/s) stays its own colour. Lowering depth noise further (a better temporal filter, or a video depth model) is the lever.
+- **Silhouettes of fast sideways motion** still pick up some colour fringing, because the median of five taps doesn't reject every edge.
+- **The face scale assumes** 63 mm eyes and `CAMERA_HFOV` 66° (`?fov=` overrides). It hasn't been checked against a tape measure.
+- **MediaPipe logs** `INFO: Created TensorFlow Lite XNNPACK delegate` as a console error. It is harmless.
+- **Depth calibration sliders** (`C`) still set the near/far shape, and only the overall scale is automatic.
 - **Not modelled:** aberration, the transverse Doppler effect, camera motion. These are listed in the README as honest limits; keep them there if you add any.
 
 ## Rules for changes

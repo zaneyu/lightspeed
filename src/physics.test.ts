@@ -4,6 +4,9 @@ import {
   REST_INVERSE,
   describe,
   dopplerShift,
+  faceDistance,
+  alignAffine,
+  medianInBox,
   invert3,
   mulMat3Vec,
   ringLayer,
@@ -86,5 +89,43 @@ suite('helpers', () => {
   it('describes the delay in plain words', () => {
     expect(describe(Infinity, 6)).toMatch(/real speed/);
     expect(describe(3, 6)).toMatch(/2(\.0)? seconds in the past/);
+  });
+});
+
+suite('face auto-calibration', () => {
+  it('faceDistance follows the pinhole model', () => {
+    // 90 degree FOV on a 1000 px frame: focal length 500 px, so 63 mm eyes 31.5 px apart are 1 m away.
+    expect(faceDistance(31.5, 1000, 90)).toBeCloseTo(1, 6);
+    expect(faceDistance(63, 1000, 90)).toBeCloseTo(0.5, 6);
+  });
+
+  it('medianInBox reads the box with a top-left origin', () => {
+    const w = 4, h = 4;
+    const map = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) map[y * w + x] = y < 2 ? 1 : 9;
+    expect(medianInBox(map, w, h, 0, 0, 1, 0.25)).toBe(1); // top rows
+    expect(medianInBox(map, w, h, 0, 0.8, 1, 1)).toBe(9); // bottom rows
+  });
+
+  it('DepthCalibrator.metresAt agrees with toMetres', () => {
+    const c = new DepthCalibrator();
+    const disp = new Float32Array(1000).map((_, i) => 1 + i / 500);
+    const out = new Float32Array(disp.length);
+    c.toMetres(disp, out, 0.5, 6);
+    expect(c.metresAt(disp[400], 0.5, 6)).toBeCloseTo(out[400], 5);
+  });
+});
+
+suite('alignAffine', () => {
+  it('undoes a global scale and offset while keeping a moving patch', () => {
+    const ref = new Float32Array(2000).map((_, i) => 1 + (i % 50) / 25);
+    const src = ref.map((v) => (v - 0.1) / 1.2); // the same scene, flickered
+    for (let i = 0; i < 100; i++) src[i] += 0.5; // and something that really moved
+    const out = new Float32Array(src.length);
+    const [a, b] = alignAffine(src, ref, out);
+    expect(a).toBeCloseTo(1.2, 3);
+    expect(b).toBeCloseTo(0.1, 3);
+    expect(out[1500]).toBeCloseTo(ref[1500], 4);
+    expect(out[50] - ref[50]).toBeCloseTo(0.6, 3); // the moved patch keeps its change (0.5 x 1.2)
   });
 });

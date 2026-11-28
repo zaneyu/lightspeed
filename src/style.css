@@ -404,6 +404,89 @@ kbd {
   display: none;
 }
 
+.toggle-strong {
+  border-color: var(--hairline);
+  font-weight: 600;
+}
+
+.calibrate .check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  max-width: 240px;
+  color: var(--ink);
+}
+
+.calibrate .check input {
+  width: auto;
+  min-height: 0;
+}
+
+.face-out {
+  margin: 0;
+  max-width: 240px;
+  font-variant-numeric: tabular-nums;
+}
+
+.face-out:empty {
+  display: none;
+}
+
+/* Guided demo: big enough to read from two metres at a shared table. */
+.tour {
+  position: absolute;
+  top: var(--space-5);
+  left: max(var(--space-5), 4vw);
+  max-width: min(62vw, 900px);
+  pointer-events: none;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.85);
+}
+
+.tour-title {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: clamp(36px, 4.6vw, 72px);
+  line-height: 1;
+  letter-spacing: -0.01em;
+}
+
+.tour-body {
+  margin: var(--space-3) 0 0;
+  max-width: 36ch;
+  font-size: clamp(20px, 2vw, 30px);
+  line-height: 1.35;
+}
+
+.tour-track {
+  margin-top: var(--space-4);
+  width: min(320px, 40vw);
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hairline);
+  overflow: hidden;
+}
+
+.tour-bar {
+  display: block;
+  height: 100%;
+  background: var(--spectrum);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+
+.tour-hint {
+  margin: var(--space-2) 0 0;
+  font-size: 15px;
+  color: var(--ink-dim);
+}
+
+.hud.touring .toggles,
+.hud.touring .calibrate,
+.hud.touring .stats {
+  display: none;
+}
+
 /* Quiet mode: just the picture and the number. */
 .hud.quiet .toggles,
 .hud.quiet .calibrate,

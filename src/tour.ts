@@ -1,0 +1,144 @@
+// The guided demo: a ~45 second script that drives the controls by itself and
+// tells the viewer what to do, so a judge gets the whole story even when the
+// presenter is busy. It also runs on a loop as the attract mode when nobody has
+// touched the laptop for a while.
+import { sliderToSpeed, speedToSlider } from './physics';
+
+export type Source = 'camera' | 'scene';
+
+export interface TourHost {
+  source: Source;
+  getSpeed(): number;
+  setSpeed(speed: number): void;
+  setView(view: { split?: boolean; mode?: 0 | 1 | 2; doppler?: boolean }): void;
+  flash(): void;
+}
+
+interface Step {
+  title: string;
+  body: string;
+  /** Replacements for the test room, where there is nobody to wave. */
+  scene?: { title: string; body: string; speed?: number };
+  ms: number;
+  speed?: number; // set at the start of the step
+  sweepTo?: number; // animate the dial from its current position to this speed
+  split?: boolean;
+  mode?: 0 | 1 | 2;
+  flashes?: number[]; // ms into the step
+}
+
+const WALKING = 1.4;
+
+const STEPS: Step[] = [
+  { title: 'This is real light.', body: 'Everything you see here is about 10 nanoseconds old.', ms: 4500, speed: Infinity, split: false, mode: 0 },
+  { title: 'Now light crawls at walking pace.', body: '1.4 metres a second. The far side of the room is now seconds in the past.', ms: 6000, sweepTo: WALKING },
+  {
+    title: 'Wave at the camera.',
+    body: 'Your hand reaches the screen before your body does.',
+    scene: { title: 'Watch the two clocks.', body: 'The far clock runs behind the near one: its light set off earlier.' },
+    ms: 7500,
+  },
+  {
+    title: 'Lean in, then lean back.',
+    body: 'Coming towards us you turn blue. Going away you turn red.',
+    scene: { title: 'The white ball swings towards us and away.', body: 'Coming closer it turns blue and brighter. Going away it turns red and dimmer.' },
+    ms: 8000,
+  },
+  {
+    title: 'A camera flash, at walking pace.',
+    body: 'The light sweeps out across the room, then comes back to us.',
+    // The test room is 3.5-8 m deep: at walking pace its flash would take 11 s, so jog.
+    scene: { title: 'A camera flash, at jogging pace.', body: 'The light sweeps out across the room, then comes back to us.', speed: 3 },
+    ms: 7000,
+    flashes: [300],
+  },
+  { title: 'Left: real light. Right: slow light.', body: 'The same flash, seen at two speeds of light.', ms: 7000, split: true, flashes: [800] },
+  { title: 'How old is each pixel?', body: 'Blue is light from now. Red set off seconds ago.', ms: 6500, split: false, mode: 1 },
+];
+
+const SWEEP_MS = 3000;
+
+export class Tour {
+  private index = -1;
+  private stepStart = 0;
+  private fired = 0;
+  private sweepFrom = 1;
+  private loop = false;
+  private raf = 0;
+  private readonly titleEl: HTMLElement;
+  private readonly bodyEl: HTMLElement;
+  private readonly barEl: HTMLElement;
+  private readonly hintEl: HTMLElement;
+
+  constructor(private host: TourHost, private el: HTMLElement, private onChange: (running: boolean) => void) {
+    this.titleEl = el.querySelector('.tour-title')!;
+    this.bodyEl = el.querySelector('.tour-body')!;
+    this.barEl = el.querySelector('.tour-bar')!;
+    this.hintEl = el.querySelector('.tour-hint')!;
+  }
+
+  get running(): boolean {
+    return this.index >= 0;
+  }
+
+  /** `loop` = attract mode: repeat forever and invite people to take over. */
+  start(loop: boolean): void {
+    this.stop(false);
+    this.loop = loop;
+    this.hintEl.textContent = loop ? 'Press any key to take over' : 'Esc to stop';
+    this.el.hidden = false;
+    this.enter(0);
+    this.onChange(true);
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  /** Stop and put the view back to the interactive default (walking pace, plain picture). */
+  stop(reset = true): void {
+    if (!this.running) return;
+    cancelAnimationFrame(this.raf);
+    this.index = -1;
+    this.el.hidden = true;
+    if (reset) {
+      this.host.setView({ split: false, mode: 0, doppler: true });
+      this.host.setSpeed(WALKING);
+    }
+    this.onChange(false);
+  }
+
+  private enter(i: number): void {
+    const step = STEPS[i];
+    this.index = i;
+    this.stepStart = performance.now();
+    this.fired = 0;
+    const text = this.host.source === 'scene' && step.scene ? step.scene : step;
+    this.titleEl.textContent = text.title;
+    this.bodyEl.textContent = text.body;
+    const speed = this.host.source === 'scene' && step.scene?.speed !== undefined ? step.scene.speed : step.speed;
+    if (speed !== undefined) this.host.setSpeed(speed);
+    if (step.sweepTo !== undefined) this.sweepFrom = speedToSlider(this.host.getSpeed());
+    this.host.setView({ split: step.split, mode: step.mode, doppler: true });
+  }
+
+  private tick = (now: number): void => {
+    if (!this.running) return;
+    const step = STEPS[this.index];
+    const t = now - this.stepStart;
+    if (step.sweepTo !== undefined) {
+      const u = Math.min(1, t / SWEEP_MS);
+      const ease = u * u * (3 - 2 * u);
+      const to = speedToSlider(step.sweepTo);
+      this.host.setSpeed(u >= 1 ? step.sweepTo : sliderToSpeed(Math.min(0.998, this.sweepFrom + (to - this.sweepFrom) * ease)));
+    }
+    while (step.flashes && this.fired < step.flashes.length && t >= step.flashes[this.fired]) {
+      this.host.flash();
+      this.fired++;
+    }
+    this.barEl.style.transform = `scaleX(${Math.min(1, t / step.ms)})`;
+    if (t >= step.ms) {
+      if (this.index + 1 < STEPS.length) this.enter(this.index + 1);
+      else if (this.loop) this.enter(0);
+      else return this.stop();
+    }
+    this.raf = requestAnimationFrame(this.tick);
+  };
+}

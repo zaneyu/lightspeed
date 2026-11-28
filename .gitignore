@@ -2,6 +2,7 @@ node_modules/
 dist/
 public/models/
 public/ort/
+public/mediapipe/
 .DS_Store
 *.log
 .env*

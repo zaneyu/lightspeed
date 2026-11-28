@@ -16,7 +16,9 @@ npm run assets   # one-time: copies the ONNX runtime, downloads the depth model 
 npm run dev      # http://localhost:5176
 ```
 
-Choose **Use the camera**, or **Use the test room** for a ray-traced room with exact depth that needs no camera. `?source=scene` or `?source=camera` in the URL skips the start screen.
+Choose **Use the camera**, or **Use the test room** for a ray-traced room with exact depth that needs no camera. `?source=scene` or `?source=camera` in the URL skips the start screen. `?fov=70` sets the webcam's horizontal field of view (default 66°, about right for a MacBook). `?upsample=0` turns off the edge-preserving depth upsample for comparison.
+
+The 60-second table demo is in [DEMO.md](DEMO.md).
 
 `npm test` runs the physics unit tests. `npm run build` writes a static site to `dist/`.
 
@@ -24,6 +26,8 @@ Choose **Use the camera**, or **Use the test room** for a ray-traced room with e
 
 | Key | Action |
 | --- | --- |
+| `Space`, or click the picture | Fire a flash of slow light from the camera |
+| `G` | Guided demo (about 45 s). It also starts by itself, on a loop, after 45 s with nobody touching the laptop |
 | `1`–`5` | Real light, Cheetah (30 m/s), Usain Bolt (10.4), Jogging (3), Walking (1.4) |
 | `←` `→` | Nudge the speed |
 | `D` | Doppler colour on/off |
@@ -31,21 +35,30 @@ Choose **Use the camera**, or **Use the test room** for a ray-traced room with e
 | `T` | Time map: colour each pixel by how old its light is |
 | `Z` | Show the depth map |
 | `M` | Mirror |
-| `C` | Depth calibration (nearest thing, back of the room) |
+| `C` | Depth calibration: nearest thing, back of the room, and the face-based scale |
 | `F` | Full screen |
 | `H` | Hide the controls |
 
 ## How it works
 
 1. **Memory.** The last 6 seconds of camera frames go into a ring buffer on the GPU (a `TEXTURE_2D_ARRAY` of colour frames plus a matching stack of depth maps).
-2. **Depth.** [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small) runs in a Web Worker via Transformers.js, on WebGPU where available. Its relative disparity is mapped to metres with a robust 2–98% percentile range, smoothed over time, and stretched between the calibration distances.
+2. **Depth.** [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small) runs in a Web Worker via Transformers.js, on WebGPU where available. Steps:
+   - Each frame's relative disparity is first aligned to the previous frame by a robust least-squares fit of scale and offset, which cancels the model's whole-frame flicker.
+   - It is then mapped to metres with a slowly tracked 2–98% percentile range, stretched between the calibration distances.
+   - The overall scale is set from your face: eyes about 63 mm apart, seen N pixels apart by a camera of known field of view, are a known distance away ([MediaPipe BlazeFace](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector), served locally).
+   - The scale is applied in the shader, so adjusting it never looks like motion.
+   - On the GPU, the low-resolution depth map is upsampled to the colour resolution with a joint bilateral filter guided by the colour frame, so depth edges follow real edges instead of a staircase.
 3. **Retarded time.** For each pixel the shader solves *t = z(t) / c*: the light reaching you now left the object when it was at distance *z*, and *z* depends on when. Three fixed-point iterations, then it blends the two nearest stored frames.
-4. **Doppler.** The radial velocity comes from that pixel's depth history: a median of five samples rejects the depth jumps at the silhouettes of things moving sideways. The wavelength scale is √((1+β)/(1−β)). Each pixel's colour is split into three primaries (600, 545 and 450 nm). The primaries are shifted, folded smoothly back into the visible band, converted back to RGB through the CIE 1931 observer, and brightened or dimmed by relativistic beaming.
-5. **Horizon.** Light older than 6 seconds hasn't been recorded yet, so those parts of the picture are shown faded.
+4. **Doppler.** The radial velocity comes from that pixel's depth history over 0.35 s. A median of five samples rejects the depth jumps at the silhouettes of things moving sideways. Speeds below a dead zone count as noise. The dead zone is set from the depth noise measured live (shown in the stats), and it rises locally where a pixel's depth keeps flickering. The wavelength scale is √((1+β)/(1−β)). Each pixel's colour is split into three primaries (600, 545 and 450 nm). The primaries are shifted, folded smoothly back into the visible band, converted back to RGB through the CIE 1931 observer, and brightened or dimmed by relativistic beaming.
+5. **Horizon.** The buffer holds 180 frames: 6 seconds at 30 fps, longer for a slower webcam. Light older than that hasn't been recorded, so those parts of the picture are shown faded.
+6. **Flash.** A pulse of light leaves the camera. It reaches a surface at distance *z* after *z/c*, and you see that moment once its light has come back, after *2z/c*. The lit band therefore crawls out across the room at *c/2*. In the split screen, the real-light half lights up all at once.
 
 ## Honest limits
 
-- **Depth is estimated, not measured.** A monocular model gives relative depth. The calibration sliders set the scale, so "the back wall is 2.7 s in the past" is only as right as those two numbers.
+- **Depth is estimated, not measured.** A monocular model gives relative depth.
+  - The face sets the absolute scale, assuming 63 mm between the eyes (adults vary by about ±6%) and the webcam's field of view (`?fov=`). A turned head reads as further away.
+  - The sliders set the shape, so "the back wall is 2.7 s in the past" is an estimate, good to perhaps 10–20%.
+- **Slow motion is hidden.** Movement towards or away from the camera slower than the dead zone (about 0.3 m/s in our tests) shows no Doppler colour, because the depth model's jitter is that large.
 - **The colour is a sketch of the spectrum.** The Doppler factor is exact, but real spectra aren't three spikes. Shifts beyond the visible range are folded back into deep violet and deep red rather than going invisible, as they really would.
 - **Only radial motion is modelled.** Aberration and the transverse Doppler effect are left out. The camera is assumed to be still.
 - **Prior art.** Depth-driven time-displacement effects exist in video editors (for example After Effects' Time Displacement). MIT Game Lab's *A Slower Speed of Light* is a game about a slowed speed of light. Lightspeed differs by doing it live, on a real camera feed, with a continuously variable *c* and Doppler colour from measured motion.

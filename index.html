@@ -34,7 +34,16 @@
         <div id="presets" class="presets"></div>
       </section>
 
+      <section id="tour" class="tour" aria-live="polite" hidden>
+        <p class="tour-title"></p>
+        <p class="tour-body"></p>
+        <div class="tour-track" aria-hidden="true"><span class="tour-bar"></span></div>
+        <p class="tour-hint"></p>
+      </section>
+
       <section class="toggles" aria-label="View options">
+        <button class="toggle toggle-strong" type="button" data-action="flash"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 14h6l-1 8 8-12h-6l1-8Z" /></svg>Fire a flash<kbd>Space</kbd></button>
+        <button class="toggle" type="button" data-action="tour"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7Z" /></svg>Guided demo<kbd>G</kbd></button>
         <button class="toggle" type="button" data-toggle="doppler" aria-pressed="true"><span class="led" aria-hidden="true"></span>Doppler colour<kbd>D</kbd></button>
         <button class="toggle" type="button" data-toggle="split" aria-pressed="false"><span class="led" aria-hidden="true"></span>Compare with real light<kbd>S</kbd></button>
         <button class="toggle" type="button" data-toggle="timemap" aria-pressed="false"><span class="led" aria-hidden="true"></span>Show how old each pixel is<kbd>T</kbd></button>
@@ -48,6 +57,8 @@
       <section id="calibrate" class="calibrate" aria-label="Depth calibration" hidden>
         <label>Nearest thing <output id="near-out"></output><input id="near" type="range" min="0.2" max="2" step="0.05" value="0.5" /></label>
         <label>Back of the room <output id="far-out"></output><input id="far" type="range" min="2" max="20" step="0.5" value="6" /></label>
+        <label class="check"><input id="auto-scale" type="checkbox" checked />Set the scale from a face (eyes 63 mm apart)</label>
+        <p id="face-out" class="face-out"></p>
       </section>
 
       <p id="stats" class="stats"></p>

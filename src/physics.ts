@@ -157,6 +157,13 @@ export class DepthCalibrator {
     this.hi = NaN;
   }
 
+  /** Metres for one disparity value under the current (smoothed) range; NaN before the first map. */
+  metresAt(disparity: number, near: number, far: number): number {
+    const span = Math.max(1e-6, this.hi - this.lo);
+    const t = Math.min(1, Math.max(0, (disparity - this.lo) / span));
+    return 1 / (1 / far + t * (1 / near - 1 / far));
+  }
+
   toMetres(disparity: Float32Array, out: Float32Array, near: number, far: number): void {
     const stride = Math.max(1, Math.floor(disparity.length / 4096));
     const n = Math.floor(disparity.length / stride);
@@ -180,6 +187,76 @@ export class DepthCalibrator {
       out[i] = 1 / (invFar + t * (invNear - invFar));
     }
   }
+}
+
+/**
+ * Monocular depth models flicker as a whole: each frame's disparity comes out
+ * with a slightly different global scale and offset. Fit `ref ≈ a·src + b` by
+ * least squares on a subsample, drop the worst residuals (moving things, which
+ * really did change), refit, and write `a·src + b` to `out`. Still parts of
+ * the scene then hold steady, while motion survives. Returns [a, b].
+ */
+export function alignAffine(src: Float32Array, ref: Float32Array, out: Float32Array, stride = 5): [number, number] {
+  const n = Math.floor(src.length / stride);
+  const keep = new Uint8Array(n).fill(1);
+  let a = 1;
+  let b = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    let sx = 0, sy = 0, sxx = 0, sxy = 0, m = 0;
+    for (let i = 0; i < n; i++) {
+      if (!keep[i]) continue;
+      const x = src[i * stride];
+      const y = ref[i * stride];
+      sx += x; sy += y; sxx += x * x; sxy += x * y; m++;
+    }
+    const det = m * sxx - sx * sx;
+    if (m < 10 || Math.abs(det) < 1e-12) break;
+    a = (m * sxy - sx * sy) / det;
+    b = (sy - a * sx) / m;
+    if (pass === 0) {
+      const r = new Float32Array(n);
+      for (let i = 0; i < n; i++) r[i] = Math.abs(a * src[i * stride] + b - ref[i * stride]);
+      const sorted = Float32Array.from(r).sort();
+      const limit = 2.5 * sorted[Math.floor(n * 0.5)] + 1e-6;
+      for (let i = 0; i < n; i++) keep[i] = r[i] <= limit ? 1 : 0;
+    }
+  }
+  if (!(a > 0.5 && a < 2) || !Number.isFinite(b)) {
+    out.set(src); // a wild fit means the scene changed: start again from this frame
+    return [1, 0];
+  }
+  for (let i = 0; i < src.length; i++) out[i] = a * src[i] + b;
+  return [a, b];
+}
+
+/** Average adult interpupillary distance in metres (about 63 mm, with a spread of about ±4 mm). */
+export const EYE_SEPARATION_M = 0.063;
+
+/**
+ * Pinhole camera: how far away a face is, from how many pixels apart its eyes
+ * appear. `imageWidthPx` and `hfovDegrees` are the frame's width and horizontal
+ * field of view. Turning the head shrinks the eye gap, so this errs long.
+ */
+export function faceDistance(eyeGapPx: number, imageWidthPx: number, hfovDegrees: number, eyeSeparation = EYE_SEPARATION_M): number {
+  const focalPx = imageWidthPx / 2 / Math.tan((hfovDegrees * Math.PI) / 360);
+  return (focalPx * eyeSeparation) / Math.max(1e-6, eyeGapPx);
+}
+
+/**
+ * Median of the values inside a box of a row-major `width` x `height` map. The
+ * box is in normalised [0, 1] coordinates, the same top-left origin as the map.
+ * Returns NaN for an empty box.
+ */
+export function medianInBox(map: Float32Array, width: number, height: number, x0: number, y0: number, x1: number, y1: number): number {
+  const ax = Math.max(0, Math.floor(Math.min(x0, x1) * width));
+  const bx = Math.min(width - 1, Math.ceil(Math.max(x0, x1) * width));
+  const ay = Math.max(0, Math.floor(Math.min(y0, y1) * height));
+  const by = Math.min(height - 1, Math.ceil(Math.max(y0, y1) * height));
+  const values: number[] = [];
+  for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) values.push(map[y * width + x]);
+  if (values.length === 0) return NaN;
+  values.sort((a, b) => a - b);
+  return values[Math.floor(values.length / 2)];
 }
 
 /** Per-pixel exponential smoothing of depth maps, to stop pixels jittering in time. */

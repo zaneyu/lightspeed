@@ -21,6 +21,10 @@ export interface RenderParams {
   split: boolean;
   mirror: boolean;
   timeMapSeconds: number; // delay shown as the top of the time-map colour scale
+  flashAge: number; // seconds since the flash left the camera (Infinity = no flash)
+  depthScale: number; // multiplies every stored depth at render time (face auto-scale; 1 = as stored)
+  velocitySeconds: number; // time span of the depth difference that gives radial velocity
+  deadZone: number; // radial speeds below this (m/s) count as depth-model noise
 }
 
 // Fullscreen triangle generated from gl_VertexID: no vertex buffers needed.
@@ -40,6 +44,43 @@ uniform sampler2D uSrc;
 in vec2 vUv;
 out vec4 outColor;
 void main() { outColor = texture(uSrc, vUv); }`;
+
+// Joint bilateral upsample (Kopf et al. 2007): the depth model's low-resolution
+// map is resampled to the colour frame's resolution, each output pixel taking a
+// weighted mean of the nearest 4x4 depth texels, weighted by distance and by
+// how close each texel's colour is to this pixel's colour. Depth edges then
+// snap to the colour edges instead of showing the low-resolution staircase.
+// Output keeps the depth convention: row 0 is the TOP of the picture.
+const UPSAMPLE = `#version 300 es
+precision highp float;
+uniform sampler2D uLow;    // R16F depth in metres, top row first
+uniform sampler2D uGuide;  // the colour frame just uploaded (flipped: v = 0 is the bottom)
+in vec2 vUv;
+out vec4 outColor;
+void main() {
+  ivec2 size = textureSize(uLow, 0);
+  vec2 lowSize = vec2(size);
+  vec3 centre = texture(uGuide, vec2(vUv.x, 1.0 - vUv.y)).rgb;
+  vec2 p = vUv * lowSize - 0.5;
+  vec2 base = floor(p);
+  float sumW = 0.0;
+  float sumD = 0.0;
+  for (int j = -1; j <= 2; j++) {
+    for (int i = -1; i <= 2; i++) {
+      vec2 q = base + vec2(float(i), float(j));
+      ivec2 qi = clamp(ivec2(q), ivec2(0), size - 1);
+      vec2 quv = (vec2(qi) + 0.5) / lowSize;
+      float d = texelFetch(uLow, qi, 0).r;
+      vec3 c = texture(uGuide, vec2(quv.x, 1.0 - quv.y)).rgb;
+      vec2 off = q - p;
+      vec3 dc = c - centre;
+      float w = exp(-0.5 * dot(off, off) - dot(dc, dc) * 50.0) + 1e-5; // sigma 1 texel, 0.1 in colour
+      sumW += w;
+      sumD += w * d;
+    }
+  }
+  outColor = vec4(sumD / sumW, 0.0, 0.0, 1.0);
+}`;
 
 const MAIN = `#version 300 es
 precision highp float;
@@ -62,7 +103,11 @@ uniform vec2 uScale;              // cover-fit crop of the picture
 uniform float uMirror;            // 1 = flip horizontally (selfie view)
 uniform float uSplit;             // 1 = left half shows real light
 uniform float uTimeMapSeconds;    // delay at the top of the time-map colour scale
-uniform vec2 uDepthTexel;         // size of one depth texel in uv
+uniform vec2 uDepthTexel;         // size of one depth-model texel in uv (before upsampling)
+uniform float uFlashAge;          // seconds since a flash left the camera (large = none)
+uniform float uDepthScale;        // applied at render time, so changing it never looks like motion
+uniform float uDeadZone;          // m/s of radial speed ignored as depth-model noise
+uniform sampler2D uNoise;         // per-pixel depth jitter (m/s at scale 1), top row first
 
 in vec2 vUv;
 out vec4 outColor;
@@ -78,7 +123,7 @@ float layerOf(float k) {
 
 // Depth rows are uploaded top-first; frames were flipped on upload.
 float depthAt(vec2 uv, float k) {
-  return texture(uDepths, vec3(uv.x, 1.0 - uv.y, layerOf(k))).r;
+  return texture(uDepths, vec3(uv.x, 1.0 - uv.y, layerOf(k))).r * uDepthScale;
 }
 
 // Rate of change of depth (m/s) at the moment the light we show left, from
@@ -105,7 +150,9 @@ float radialVelocity(vec2 uv, float k) {
     for (int j = 0; j < 4 - i; j++)
       if (v[j] > v[j + 1]) { float t = v[j]; v[j] = v[j + 1]; v[j + 1] = t; }
   float m = v[2];
-  return sign(m) * max(abs(m) - 0.12, 0.0); // ignore depth-model jitter
+  // Ignore depth-model jitter: everywhere below uDeadZone, and more where this pixel's depth keeps flickering.
+  float local = 2.0 * texture(uNoise, vec2(uv.x, 1.0 - uv.y)).r * uDepthScale;
+  return sign(m) * max(abs(m) - max(uDeadZone, local), 0.0);
 }
 
 // Wyman, Sloan & Shirley (2013) piecewise-Gaussian fit to the CIE 1931 observer.
@@ -181,6 +228,17 @@ void main() {
     lin = moved * keep * pow(1.0 / s, uBeaming);
   }
 
+  // Flash: a pulse of light left the camera uFlashAge seconds ago. It reached a
+  // surface at distance z after z/c, and that moment's light took another z/c
+  // to come back, so the lit band crawls outwards at c/2. With real light the
+  // whole room lights at once (the split screen's left half shows this).
+  if (uFlashAge < 60.0) {
+    float sinceHit = uFlashAge - k * uDt - z * invC; // pulse age at the surface, at the moment shown
+    float g = smoothstep(-0.08, 0.0, sinceHit) * exp(-max(sinceHit, 0.0) / 0.6);
+    g *= mix(1.0, 1.0 / (1.0 + 0.08 * z * z), 0.4); // a flash fades with distance
+    lin = lin * (1.0 + 4.0 * g) + g * 0.35 * vec3(1.0, 0.96, 0.88);
+  }
+
   // Light older than our recording hasn't been captured: show it faded.
   if (wanted > gMaxK + 0.5) {
     float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
@@ -237,7 +295,10 @@ export class Renderer {
   readonly gl: WebGL2RenderingContext;
   private blitProg: WebGLProgram;
   private mainProg: WebGLProgram;
+  private upsampleProg: WebGLProgram | null = null;
   private src: WebGLTexture;
+  private lowDepth: WebGLTexture | null = null;
+  private noise: WebGLTexture;
   private frames: WebGLTexture;
   private depths: WebGLTexture;
   private fbo: WebGLFramebuffer;
@@ -245,11 +306,14 @@ export class Renderer {
   private head = -1; // layer of the newest frame
   count = 0; // filled layers; grows to spec.layers then stays
 
-  constructor(private canvas: HTMLCanvasElement, readonly spec: BufferSpec) {
+  /** True when depth is stored upsampled to the colour resolution (needs R16F render targets). */
+  readonly upsampled: boolean;
+
+  constructor(private canvas: HTMLCanvasElement, readonly spec: BufferSpec, upsample = true) {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
     if (!gl) throw new Error('This browser has no WebGL2.');
     this.gl = gl;
-    gl.getExtension('EXT_color_buffer_float'); // not strictly needed for R16F sampling; harmless
+    const canRenderHalf = gl.getExtension('EXT_color_buffer_float') != null; // makes R16F colour-renderable
     this.blitProg = program(gl, BLIT);
     this.mainProg = program(gl, MAIN);
     gl.bindVertexArray(gl.createVertexArray());
@@ -257,9 +321,25 @@ export class Renderer {
     this.src = this.makeTexture(gl.TEXTURE_2D);
     this.frames = this.makeTexture(gl.TEXTURE_2D_ARRAY);
     gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, spec.frameWidth, spec.frameHeight, spec.layers);
-    this.depths = this.makeTexture(gl.TEXTURE_2D_ARRAY);
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.R16F, spec.depthWidth, spec.depthHeight, spec.layers);
     this.fbo = gl.createFramebuffer()!;
+
+    this.noise = this.makeTexture(gl.TEXTURE_2D);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16F, spec.depthWidth, spec.depthHeight); // zeros until setNoise()
+
+    this.upsampled = upsample && canRenderHalf;
+    const [dw, dh] = this.upsampled ? [spec.frameWidth, spec.frameHeight] : [spec.depthWidth, spec.depthHeight];
+    this.depths = this.makeTexture(gl.TEXTURE_2D_ARRAY);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.R16F, dw, dh, spec.layers);
+    if (this.upsampled) {
+      this.upsampleProg = program(gl, UPSAMPLE);
+      this.lowDepth = this.makeTexture(gl.TEXTURE_2D);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16F, spec.depthWidth, spec.depthHeight);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.depths, 0, 0);
+      const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (!ok) throw new Error('This GPU cannot render half-float depth; reload with ?upsample=0.');
+    }
   }
 
   private makeTexture(target: number): WebGLTexture {
@@ -299,8 +379,34 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.depths);
-    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, this.head, depthWidth, depthHeight, 1, gl.RED, gl.HALF_FLOAT, depthHalf);
+    if (!this.upsampled) {
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.depths);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, this.head, depthWidth, depthHeight, 1, gl.RED, gl.HALF_FLOAT, depthHalf);
+      return;
+    }
+    // Upload the model's depth, then upsample it into this layer, guided by the colour frame still bound in this.src.
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.lowDepth);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, depthWidth, depthHeight, gl.RED, gl.HALF_FLOAT, depthHalf);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.src);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.depths, 0, this.head);
+    gl.viewport(0, 0, frameWidth, frameHeight);
+    gl.useProgram(this.upsampleProg);
+    gl.uniform1i(gl.getUniformLocation(this.upsampleProg!, 'uGuide'), 0);
+    gl.uniform1i(gl.getUniformLocation(this.upsampleProg!, 'uLow'), 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** Per-pixel depth jitter in m/s (half floats, top row first, depth-model resolution). */
+  setNoise(noiseHalf: Uint16Array): void {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.noise);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.spec.depthWidth, this.spec.depthHeight, gl.RED, gl.HALF_FLOAT, noiseHalf);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   private u(name: string): WebGLUniformLocation | null {
@@ -332,6 +438,9 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.depths);
     gl.uniform1i(this.u('uFrames'), 0);
     gl.uniform1i(this.u('uDepths'), 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.noise);
+    gl.uniform1i(this.u('uNoise'), 2);
     gl.uniform1i(this.u('uHead'), this.head);
     gl.uniform1i(this.u('uCount'), this.count);
     gl.uniform1i(this.u('uLayers'), this.spec.layers);
@@ -341,13 +450,16 @@ export class Renderer {
     gl.uniform1f(this.u('uDoppler'), p.doppler ? 1 : 0);
     gl.uniform1f(this.u('uBeaming'), p.beaming);
     gl.uniformMatrix3fv(this.u('uRestInv'), false, REST_INVERSE);
-    // Velocity is measured over ~0.2 s: shorter is noisier, longer smears motion.
-    gl.uniform1f(this.u('uVelFrames'), Math.max(2, Math.round(0.2 / p.frameDt)));
+    // Shorter spans are noisier, longer ones smear motion.
+    gl.uniform1f(this.u('uVelFrames'), Math.max(2, Math.round(p.velocitySeconds / p.frameDt)));
+    gl.uniform1f(this.u('uDepthScale'), p.depthScale);
+    gl.uniform1f(this.u('uDeadZone'), p.deadZone);
     gl.uniform2f(this.u('uScale'), scale[0], scale[1]);
     gl.uniform1f(this.u('uMirror'), p.mirror ? 1 : 0);
     gl.uniform1f(this.u('uSplit'), p.split ? 1 : 0);
     gl.uniform1f(this.u('uTimeMapSeconds'), p.timeMapSeconds);
     gl.uniform2f(this.u('uDepthTexel'), 1 / this.spec.depthWidth, 1 / this.spec.depthHeight);
+    gl.uniform1f(this.u('uFlashAge'), Number.isFinite(p.flashAge) ? p.flashAge : 1e6);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }

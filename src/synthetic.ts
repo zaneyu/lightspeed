@@ -144,8 +144,8 @@ function trace(dx: number, dy: number, dz: number, time: number, spheres: Sphere
 }
 
 export class SyntheticScene {
-  readonly canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  readonly canvas: OffscreenCanvas;
+  private ctx: OffscreenCanvasRenderingContext2D;
   private image: ImageData;
   readonly depth: Float32Array;
   private readonly tanX: number;
@@ -157,9 +157,8 @@ export class SyntheticScene {
     readonly depthHeight: number,
     fovDegrees = 72,
   ) {
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = width;
-    this.canvas.height = height;
+    // OffscreenCanvas so the scene can render inside a worker (synthetic.worker.ts).
+    this.canvas = new OffscreenCanvas(width, height);
     this.ctx = this.canvas.getContext('2d')!;
     this.image = this.ctx.createImageData(width, height);
     this.depth = new Float32Array(depthWidth * depthHeight);
