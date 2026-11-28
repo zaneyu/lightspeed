@@ -9,6 +9,15 @@ The laptop sits on the table, facing the judges, about 1–2 m away. If nobody t
   - Depth should be ≥ 9 fps on WebGPU.
   - Depth noise should be ≤ 0.2 m/s. If it is higher, the room is too dark: add light.
   - A face at 0.5–1.5 m should give a sensible depth scale (open the panel with `C`).
+- [ ] **Calibrate the field of view on the demo laptop (2 min, once).** The default of 66° is a guess.
+  1. Sit with your eyes exactly 1.0 m from the webcam (use a tape measure), facing it squarely.
+  2. Read the "Face … m away" line in the `C` panel.
+  3. If it says *r* metres, the corrected field of view is `2·atan(tan(33°) · r / 1.0)`. For example, r = 0.90 gives 60°.
+  4. From then on, open `?source=camera&fov=<that number>`.
+  5. Check it again at 0.5 m.
+  - After this the error is mostly the eye spacing: 63 mm is the adult average, and most adults fall within ±8%. Before calibration, expect ±15–20% in total.
+  - Write the measured figure here: **FOV = __°, reading at 0.5 m = __ m, at 1.0 m = __ m.**
+- [ ] **Bring light.** A desk lamp or a USB ring light pointed at the judge's side of the table, not at the screen. If there's nothing else, a full-white browser window at full brightness helps. Below ~20 camera fps (see `Memory` growing past 6 s), Doppler gets sluggish.
 - [ ] Use a plain wall behind you if you can. Glass, mirrors and screens confuse the depth model.
 - [ ] Don't run Drift's WebGPU model on the same laptop, because both need the GPU.
 
@@ -18,7 +27,10 @@ The laptop sits on the table, facing the judges, about 1–2 m away. If nobody t
 2. **The reveal (15 s).** "Every pixel shows the room as it was when its light set off. The far wall is three seconds ago; your face is half a second ago. Wave."
    - Their hand reaches the screen before their arm.
    - Behind them, people walking past smear through time.
-3. **Doppler (15 s).** "Lean in quickly." They turn blue and brighter; leaning back, they turn red and dimmer. "That's the real relativistic Doppler factor, √((1+β)/(1−β)), at a speed of light you could outrun."
+3. **Doppler (15 s).** "Lean in quickly." They turn blue and brighter; leaning back, they turn red and dimmer.
+   - It has to be brisk: towards or away faster than ~0.3 m/s. Slow leans show nothing, and judges will think it's broken.
+   - Pushing an open hand quickly towards the lens and back works well.
+   - Waving side to side gives no colour, which is correct: the Doppler effect here is only for motion along the line of sight. "That's the real relativistic Doppler factor, √((1+β)/(1−β)), at a speed of light you could outrun."
 4. **The flash (10 s).** Press `Space`. "That's a camera flash at 1.4 m/s. Watch it crawl out across the room and come back." Then press `S` and flash again: the real-light half lights up instantly, the slow half sweeps.
 5. **Catch the photon (10 s).** A teammate stands 2 m back. The judge tries to high-five the teammate *on screen*. They can't: the teammate on screen is only where they were seconds ago.
 6. **Close (5 s).** Press `T`. "Blue is light from now, red set off seconds ago. You're always seeing the past; we made it big enough to see."

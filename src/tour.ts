@@ -39,8 +39,8 @@ const STEPS: Step[] = [
     ms: 7500,
   },
   {
-    title: 'Lean in, then lean back.',
-    body: 'Coming towards us you turn blue. Going away you turn red.',
+    title: 'Lean in fast, then back.',
+    body: 'Coming towards us you turn blue, going away red. Gentle moves are too slow to show.',
     scene: { title: 'The white ball swings towards us and away.', body: 'Coming closer it turns blue and brighter. Going away it turns red and dimmer.' },
     ms: 8000,
   },
