@@ -144,6 +144,7 @@ export function lightDelay(metres: number, speed: number): number {
  * Turns Depth Anything's relative inverse depth (bigger = nearer, arbitrary
  * scale) into metres. A robust 2nd–98th percentile range, smoothed over time
  * so the scale doesn't flicker, maps onto [near, far] linearly in inverse depth.
+ * Allow 30% past the near percentile so an approaching face doesn't saturate.
  */
 export class DepthCalibrator {
   private lo = NaN;
@@ -160,7 +161,7 @@ export class DepthCalibrator {
   /** Metres for one disparity value under the current (smoothed) range; NaN before the first map. */
   metresAt(disparity: number, near: number, far: number): number {
     const span = Math.max(1e-6, this.hi - this.lo);
-    const t = Math.min(1, Math.max(0, (disparity - this.lo) / span));
+    const t = Math.min(1.3, Math.max(0, (disparity - this.lo) / span));
     return 1 / (1 / far + t * (1 / near - 1 / far));
   }
 
@@ -183,7 +184,7 @@ export class DepthCalibrator {
     const invNear = 1 / near;
     const invFar = 1 / far;
     for (let i = 0; i < disparity.length; i++) {
-      const t = Math.min(1, Math.max(0, (disparity[i] - this.lo) / span));
+      const t = Math.min(1.3, Math.max(0, (disparity[i] - this.lo) / span));
       out[i] = 1 / (invFar + t * (invNear - invFar));
     }
   }
@@ -240,6 +241,13 @@ export const EYE_SEPARATION_M = 0.063;
 export function faceDistance(eyeGapPx: number, imageWidthPx: number, hfovDegrees: number, eyeSeparation = EYE_SEPARATION_M): number {
   const focalPx = imageWidthPx / 2 / Math.tan((hfovDegrees * Math.PI) / 360);
   return (focalPx * eyeSeparation) / Math.max(1e-6, eyeGapPx);
+}
+
+/** Calibrate a still face; preserve radial motion instead of scaling it away. */
+export function shouldUpdateScale(previousMetres: number, metres: number, dtSeconds: number): boolean {
+  if (!Number.isFinite(metres) || metres < 0.2 || metres > 4) return false;
+  if (!Number.isFinite(previousMetres) || previousMetres < 0.2 || previousMetres > 4) return true;
+  return Number.isFinite(dtSeconds) && dtSeconds > 0 && Math.abs(metres - previousMetres) / dtSeconds <= 0.25;
 }
 
 /**
