@@ -14,12 +14,14 @@ import {
   describe,
   depthInputWidth,
   faceDistance,
+  faceDelayText,
   medianInBox,
   formatSpeed,
   lightDelay,
   quantile,
   sliderToSpeed,
   smoothInto,
+  shouldUpdateScale,
   speedToSlider,
   toHalf,
   toHalfArray,
@@ -59,6 +61,7 @@ const dial = $<HTMLInputElement>('dial');
 const speedEl = $<HTMLElement>('speed');
 const unitEl = $<HTMLElement>('unit');
 const captionEl = $<HTMLElement>('caption');
+const faceDelayEl = $<HTMLElement>('face-delay');
 const statsEl = $<HTMLElement>('stats');
 const statusEl = $<HTMLElement>('status');
 const presetsEl = $<HTMLElement>('presets');
@@ -75,8 +78,10 @@ const state = {
   flashAt: -Infinity, // performance.now() when the last flash left the camera
   scale: 1, // depth scale from the face (1 = the sliders as set)
   faceMetres: NaN,
+  faceSeenAt: -Infinity,
   depthNoise: 0, // typical apparent depth speed of still things (m/s), camera only
   doppler: true,
+  ghost: false,
   split: false,
   mode: 0 as RenderParams['mode'],
   mirror: true,
@@ -133,6 +138,7 @@ function setToggle(name: string, on: boolean): void {
   const btn = document.querySelector<HTMLButtonElement>(`[data-toggle="${name}"]`);
   btn?.setAttribute('aria-pressed', String(on));
   if (name === 'doppler') state.doppler = on;
+  if (name === 'ghost') state.ghost = on;
   if (name === 'split') state.split = on;
   if (name === 'mirror') state.mirror = on;
   if (name === 'timemap' || name === 'depth') {
@@ -172,9 +178,10 @@ const tour = new Tour(
     },
     getSpeed: () => state.speed,
     setSpeed,
-    setView: ({ split, mode, doppler }) => {
+    setView: ({ split, mode, doppler, ghost }) => {
       if (split !== undefined) setToggle('split', split);
       if (doppler !== undefined) setToggle('doppler', doppler);
+      if (ghost !== undefined) setToggle('ghost', ghost);
       if (mode === 0) {
         setToggle('timemap', false);
         setToggle('depth', false);
@@ -252,6 +259,7 @@ window.addEventListener('keydown', (e) => {
     case 't': return toggle('timemap');
     case 'z': return toggle('depth');
     case 'm': return toggle('mirror');
+    case 'n': return toggle('ghost');
     case 'c': return toggleCalibrate();
     case 'f': return toggleFullscreen();
     case 'h': return toggleQuiet();
@@ -375,6 +383,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
   let lastDisparity: Float32Array | null = null;
   let finder: FaceFinder | null = null;
   let lastFaceAt = 0;
+  let lastFaceSightingAt = 0;
   FaceFinder.create(new URL(import.meta.env.BASE_URL, location.href).href)
     .then((f) => (finder = f))
     .catch((err) => {
@@ -444,7 +453,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
     graphics.current?.reset();
     haveDepth = false;
     lastDisparity = null;
-    lastDepthAt = lastFaceAt = 0;
+    lastDepthAt = lastFaceAt = lastFaceSightingAt = 0;
     calibrator = new DepthCalibrator(0.05);
     steadyDisparity.fill(0);
     depthMetres.fill(state.near);
@@ -454,6 +463,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
     graphics.current?.setNoise(noiseHalf);
     state.depthNoise = state.depthFps = 0;
     state.faceMetres = NaN;
+    state.faceSeenAt = -Infinity;
     state.flashAt = -Infinity;
     depthWarmup.reset();
   }
@@ -461,15 +471,20 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
   // Auto-scale: the depth model's metres are only relative. A face whose eyes are
   // N pixels apart is a known distance away, so stretch the whole map until the
   // face sits there. Only the overall scale changes; the sliders keep the shape.
-  function updateScaleFromFace(face: ReturnType<FaceFinder['find']>, disparity: Float32Array): void {
+  function updateScaleFromFace(face: ReturnType<FaceFinder['find']>, disparity: Float32Array, now: number): void {
     if (!face) return;
     const metres = faceDistance(face.eyeGapPx, video.videoWidth, CAMERA_HFOV);
+    if (!Number.isFinite(metres) || metres < 0.2 || metres > 4) return;
+    const update = shouldUpdateScale(state.faceMetres, metres, (now - lastFaceSightingAt) / 1000);
+    state.faceMetres = metres;
+    state.faceSeenAt = now;
+    lastFaceSightingAt = now;
+    if (!update) return;
     const d = medianInBox(disparity, depthWidth, depthHeight, face.box.x0, face.box.y0, face.box.x1, face.box.y1);
     const unscaled = calibrator.metresAt(d, state.near, state.far);
-    if (!Number.isFinite(metres) || !Number.isFinite(unscaled) || metres < 0.2 || metres > 4) return;
+    if (!Number.isFinite(unscaled) || unscaled <= 0) return;
     const target = Math.min(5, Math.max(0.25, metres / unscaled));
-    state.scale += (target - state.scale) * 0.25;
-    state.faceMetres = metres;
+    state.scale += (target - state.scale) * 0.05;
   }
 
   // requestVideoFrameCallback fires once per real camera frame; its mediaTime
@@ -482,7 +497,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
     graphics.current?.pushFrame(video, depthHalf);
     if (finder && autoScaleInput.checked && lastDisparity && _now - lastFaceAt > 200) {
       lastFaceAt = _now;
-      updateScaleFromFace(finder.find(video, _now), lastDisparity);
+      updateScaleFromFace(finder.find(video, _now), lastDisparity, _now);
     }
     if (!busy && worker.ready && !cameraLost) {
       busy = true;
@@ -563,16 +578,25 @@ function startScene(): void {
 // Render loop: one draw per display frame, DOM text updated ~2.5 times a second.
 let lastFrame = performance.now();
 let lastStats = 0;
+let lastFaceDelayAt = -Infinity;
 function loop(now: number): void {
   const dt = now - lastFrame;
   lastFrame = now;
   state.renderFps += (1000 / Math.max(1, dt) - state.renderFps) * 0.05;
+  if (state.source !== 'camera' || now - state.faceSeenAt > 2000) faceDelayEl.hidden = true;
+  else if (now - lastFaceDelayAt >= 500) {
+    lastFaceDelayAt = now;
+    const text = faceDelayText(state.faceMetres, state.speed);
+    faceDelayEl.textContent = text || '';
+    faceDelayEl.hidden = text === null;
+  }
   if (renderer) {
     renderer.render({
       invSpeed: Number.isFinite(state.speed) ? 1 / state.speed : 0,
       frameDt: state.frameDt,
       mode: state.mode,
       doppler: state.doppler,
+      ghost: state.ghost,
       beaming: 1.5,
       split: state.split,
       mirror: state.mirror,

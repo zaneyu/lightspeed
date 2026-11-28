@@ -6,6 +6,8 @@ import {
   depthInputWidth,
   dopplerShift,
   faceDistance,
+  faceDelayText,
+  shouldUpdateScale,
   alignAffine,
   medianInBox,
   invert3,
@@ -102,6 +104,57 @@ suite('helpers', () => {
 });
 
 suite('face auto-calibration', () => {
+  it('describes face delay with the requested rounding and hides invalid distances', () => {
+    expect(faceDelayText(1, 1.4)).toBe("You're seeing your face 0.70 s late");
+    expect(faceDelayText(1.46, 2)).toBe("You're seeing your face 0.75 s late");
+    expect(faceDelayText(2, 0.1)).toBe("You're seeing your face 20.0 s late");
+    expect(faceDelayText(2, 0.2)).toBe("You're seeing your face 10.0 s late");
+    expect(faceDelayText(1, Infinity)).toBe("You're seeing your face a few nanoseconds late");
+    expect(faceDelayText(0.2, 1)).not.toBeNull();
+    expect(faceDelayText(4, 1)).not.toBeNull();
+    for (const metres of [0.19, 4.01, NaN, Infinity]) expect(faceDelayText(metres, 1)).toBeNull();
+    for (const speed of [0, -1, -Infinity, NaN]) expect(faceDelayText(1, speed)).toBeNull();
+  });
+  it('permits a first/still sighting but preserves fast approach and recession', () => {
+    expect(shouldUpdateScale(NaN, 1, 0)).toBe(true);
+    expect(shouldUpdateScale(1, 1, 0.2)).toBe(true);
+    expect(shouldUpdateScale(1, 1.125, 0.5)).toBe(true); // exactly 0.25 m/s
+    expect(shouldUpdateScale(1, 0.5, 0.2)).toBe(false);
+    expect(shouldUpdateScale(0.5, 1, 0.2)).toBe(false);
+    for (const dt of [0, -1, NaN, Infinity]) expect(shouldUpdateScale(1, 1, dt)).toBe(false);
+    for (const metres of [0.1, 4.1, NaN, Infinity]) expect(shouldUpdateScale(1, metres, 0.2)).toBe(false);
+  });
+
+  it('extrapolates nearer than near monotonically, identically in map and scalar paths', () => {
+    const calibrator = new DepthCalibrator(0); // freeze the initial percentile range
+    const ramp = Float32Array.from({ length: 1000 }, (_, i) => i / 999);
+    calibrator.toMetres(ramp, new Float32Array(ramp.length), 0.5, 6);
+    const lo = ramp[20], hi = ramp[980], span = hi - lo;
+    const samples = Float32Array.from([1, 1.1, 1.2, 1.3, 2], t => lo + t * span);
+    const depths = new Float32Array(samples.length);
+    calibrator.toMetres(samples, depths, 0.5, 6);
+    expect(depths[0]).toBeCloseTo(0.5, 6);
+    for (let i = 1; i < 4; i++) expect(depths[i]).toBeLessThan(depths[i - 1]);
+    expect(depths[4]).toBeCloseTo(depths[3], 6); // saturate only at t = 1.3
+    samples.forEach((sample, i) => expect(calibrator.metresAt(sample, 0.5, 6)).toBeCloseTo(depths[i], 6));
+    expect(wavelengthScale((depths[2] - depths[0]) / 0.2 / 1.4)).toBeLessThan(1);
+  });
+
+  it('keeps extrapolated depth finite and positive throughout the actual slider ranges', () => {
+    const calibrator = new DepthCalibrator(0);
+    const ramp = Float32Array.from({ length: 1000 }, (_, i) => i / 999);
+    calibrator.toMetres(ramp, new Float32Array(ramp.length), 0.5, 6);
+    const lo = ramp[20], span = ramp[980] - lo;
+    for (let nearStep = 0; nearStep <= 36; nearStep++) {
+      for (let farStep = 0; farStep <= 36; farStep++) {
+        for (const t of [0, 0.5, 1, 1.3]) {
+          const depth = calibrator.metresAt(lo + t * span, 0.2 + nearStep * 0.05, 2 + farStep * 0.5);
+          expect(Number.isFinite(depth)).toBe(true);
+          expect(depth).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
   it('faceDistance follows the pinhole model', () => {
     // 90 degree FOV on a 1000 px frame: focal length 500 px, so 63 mm eyes 31.5 px apart are 1 m away.
     expect(faceDistance(31.5, 1000, 90)).toBeCloseTo(1, 6);
