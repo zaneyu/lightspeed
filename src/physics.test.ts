@@ -5,6 +5,7 @@ import {
   describe,
   dopplerShift,
   faceDistance,
+  faceDelayText,
   shouldUpdateScale,
   alignAffine,
   medianInBox,
@@ -94,6 +95,17 @@ suite('helpers', () => {
 });
 
 suite('face auto-calibration', () => {
+  it('describes face delay with the requested rounding and hides invalid distances', () => {
+    expect(faceDelayText(1, 1.4)).toBe("You're seeing your face 0.70 s late");
+    expect(faceDelayText(1.46, 2)).toBe("You're seeing your face 0.75 s late");
+    expect(faceDelayText(2, 0.1)).toBe("You're seeing your face 20.0 s late");
+    expect(faceDelayText(2, 0.2)).toBe("You're seeing your face 10.0 s late");
+    expect(faceDelayText(1, Infinity)).toBe("You're seeing your face a few nanoseconds late");
+    expect(faceDelayText(0.2, 1)).not.toBeNull();
+    expect(faceDelayText(4, 1)).not.toBeNull();
+    for (const metres of [0.19, 4.01, NaN, Infinity]) expect(faceDelayText(metres, 1)).toBeNull();
+    for (const speed of [0, -1, -Infinity, NaN]) expect(faceDelayText(1, speed)).toBeNull();
+  });
   it('permits a first/still sighting but preserves fast approach and recession', () => {
     expect(shouldUpdateScale(NaN, 1, 0)).toBe(true);
     expect(shouldUpdateScale(1, 1, 0.2)).toBe(true);

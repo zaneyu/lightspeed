@@ -13,6 +13,7 @@ import {
   SPEED_PRESETS,
   describe,
   faceDistance,
+  faceDelayText,
   medianInBox,
   formatSpeed,
   lightDelay,
@@ -59,6 +60,7 @@ const dial = $<HTMLInputElement>('dial');
 const speedEl = $<HTMLElement>('speed');
 const unitEl = $<HTMLElement>('unit');
 const captionEl = $<HTMLElement>('caption');
+const faceDelayEl = $<HTMLElement>('face-delay');
 const statsEl = $<HTMLElement>('stats');
 const statusEl = $<HTMLElement>('status');
 const presetsEl = $<HTMLElement>('presets');
@@ -75,6 +77,7 @@ const state = {
   flashAt: -Infinity, // performance.now() when the last flash left the camera
   scale: 1, // depth scale from the face (1 = the sliders as set)
   faceMetres: NaN,
+  faceSeenAt: -Infinity,
   depthNoise: 0, // typical apparent depth speed of still things (m/s), camera only
   doppler: true,
   split: false,
@@ -450,6 +453,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
     graphics.current?.setNoise(noiseHalf);
     state.depthNoise = state.depthFps = 0;
     state.faceMetres = NaN;
+    state.faceSeenAt = -Infinity;
     state.flashAt = -Infinity;
     depthWarmup.reset();
   }
@@ -463,6 +467,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
     if (!Number.isFinite(metres) || metres < 0.2 || metres > 4) return;
     const update = shouldUpdateScale(state.faceMetres, metres, (now - lastFaceSightingAt) / 1000);
     state.faceMetres = metres;
+    state.faceSeenAt = now;
     lastFaceSightingAt = now;
     if (!update) return;
     const d = medianInBox(disparity, depthWidth, depthHeight, face.box.x0, face.box.y0, face.box.x1, face.box.y1);
@@ -563,10 +568,18 @@ function startScene(): void {
 // Render loop: one draw per display frame, DOM text updated ~2.5 times a second.
 let lastFrame = performance.now();
 let lastStats = 0;
+let lastFaceDelayAt = -Infinity;
 function loop(now: number): void {
   const dt = now - lastFrame;
   lastFrame = now;
   state.renderFps += (1000 / Math.max(1, dt) - state.renderFps) * 0.05;
+  if (state.source !== 'camera' || now - state.faceSeenAt > 2000) faceDelayEl.hidden = true;
+  else if (now - lastFaceDelayAt >= 500) {
+    lastFaceDelayAt = now;
+    const text = faceDelayText(state.faceMetres, state.speed);
+    faceDelayEl.textContent = text || '';
+    faceDelayEl.hidden = text === null;
+  }
   if (renderer) {
     renderer.render({
       invSpeed: Number.isFinite(state.speed) ? 1 / state.speed : 0,

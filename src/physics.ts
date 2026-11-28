@@ -140,6 +140,17 @@ export function lightDelay(metres: number, speed: number): number {
   return Number.isFinite(speed) ? metres / speed : 0;
 }
 
+/** Personal delay, based on the independent eye-gap distance rather than scale. */
+export function faceDelayText(metres: number, speed: number): string | null {
+  if (!Number.isFinite(metres) || metres < 0.2 || metres > 4) return null;
+  if (speed === Infinity) return "You're seeing your face a few nanoseconds late";
+  if (!Number.isFinite(speed) || speed <= 0) return null;
+  const delay = metres / speed;
+  if (!Number.isFinite(delay)) return null;
+  const seconds = delay < 10 ? (Math.round(delay * 20) / 20).toFixed(2) : delay.toFixed(1);
+  return `You're seeing your face ${seconds} s late`;
+}
+
 /**
  * Turns Depth Anything's relative inverse depth (bigger = nearer, arbitrary
  * scale) into metres. A robust 2nd–98th percentile range, smoothed over time
