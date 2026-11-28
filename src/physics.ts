@@ -37,6 +37,12 @@ export function speedToSlider(speed: number): number {
   return (0.999 * Math.log(s / MIN_SPEED)) / Math.log(MAX_SPEED / MIN_SPEED);
 }
 
+/** Depth Anything input width: whole 14-pixel patches, within the supported range. */
+export function depthInputWidth(requested: string | null): number {
+  if (!requested?.trim() || !Number.isFinite(Number(requested))) return 392;
+  return Math.max(182, Math.min(518, Math.round(Number(requested) / 14) * 14));
+}
+
 /**
  * Relativistic Doppler: observed wavelength / emitted wavelength for a source
  * moving radially at beta = v/c (positive = receding, so > 1 = redshift).

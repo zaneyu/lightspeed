@@ -12,6 +12,7 @@ import {
   alignAffine,
   SPEED_PRESETS,
   describe,
+  depthInputWidth,
   faceDistance,
   medianInBox,
   formatSpeed,
@@ -84,6 +85,7 @@ const state = {
   frameDt: 1 / NOMINAL_FPS,
   farMetres: 6, // 95th-percentile depth: "the back of the room" in the caption
   depthFps: 0,
+  depthMs: NaN,
   renderFps: 0,
   device: '',
 };
@@ -351,7 +353,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
   depthWarmup.reset();
 
   const aspect = video.videoHeight / video.videoWidth;
-  const depthWidth = 392; // a multiple of Depth Anything's 14-pixel patches
+  const depthWidth = depthInputWidth(params.get('depthw'));
   const depthHeight = Math.max(14, Math.round((depthWidth * aspect) / 14) * 14);
   const spec = {
     frameWidth: 640,
@@ -400,6 +402,9 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
       } else if (msg.type === 'depth') {
         busy = false;
         if (inferenceEpoch !== clock.epoch) return;
+        if (Number.isFinite(msg.ms) && msg.ms >= 0) {
+          state.depthMs = Number.isFinite(state.depthMs) ? state.depthMs + (msg.ms - state.depthMs) * 0.2 : msg.ms;
+        }
         const firstDepth = !haveDepth;
         // Cancel the model's whole-frame flicker against the previous (aligned) map.
         if (haveDepth) alignAffine(msg.data, steadyDisparity, msg.data);
@@ -430,6 +435,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
       busy = true;
       lastDepthAt = 0;
       state.depthFps = 0;
+      state.depthMs = NaN;
       showStatus(retrying ? 'Depth model restarting…'
         : `Depth model failed: ${reason}. Keeping the last depth; reload or use the test room.`);
     });
@@ -583,7 +589,7 @@ function loop(now: number): void {
       updateReadout();
       const memory = renderer.bufferSeconds(state.frameDt);
       statsEl.textContent = [
-        `Depth ${Math.round(state.depthFps)} fps, ${state.device || 'loading'}`,
+        `Depth ${Math.round(state.depthFps)} fps, ${state.device || 'loading'}${state.source === 'camera' && Number.isFinite(state.depthMs) ? `, ${Math.round(state.depthMs)} ms` : ''}`,
         `Memory ${memory.toFixed(1)} s`,
         `Picture ${Math.round(state.renderFps)} fps`,
         ...(state.source === 'camera' ? [`Depth noise ${state.depthNoise.toFixed(2)} m/s`] : []),

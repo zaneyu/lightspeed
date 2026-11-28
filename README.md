@@ -29,6 +29,7 @@ The 60-second table demo is in [DEMO.md](DEMO.md).
 | `?video=clips/demo.mp4` | Loop a locally served recording from `public/clips/` through the camera pipeline; mirror starts off, and `M` still toggles it |
 | `?fov=70` | Set the horizontal field of view used for face scaling |
 | `?upsample=0` | Disable the colour-guided depth upsample |
+| `?depthw=308` | Depth-model input width, rounded to 14-pixel patches and clamped to 182–518; default 392. Camera stats also show inference ms (EMA) |
 
 Recorded video takes precedence over `?source=`. Its history and depth/noise state reset at each loop seam, so the horizon refills rather than joining the end of the recording to its beginning. Clips stay local and are not committed to the repo.
 

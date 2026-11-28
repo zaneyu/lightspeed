@@ -68,6 +68,14 @@ Camera depth pipeline (main.ts): worker disparity → `alignAffine` to the previ
 
 ## Known issues and open work (pick from here)
 
+Compare `?depthw=266`, `308` and `392` on the demo laptop with the same scene/lighting after warm-up. Record depth fps, inference ms and depth noise before choosing a non-default width. This comparison needs the demo laptop; no new measurements have been taken:
+
+| Depth width | Depth fps | Inference ms | Noise (m/s) |
+| --- | --- | --- | --- |
+| 266 | Pending | Pending | Pending |
+| 308 | Pending | Pending | Pending |
+| 392 (default) | Pending | Pending | Pending |
+
 - **Tested on a real camera** on 28 Nov 2026: a MacBook webcam in Chrome with WebGPU. Results:
   - Depth ran at 9–12 fps; the camera gave only ~14 fps in dim indoor light, so the buffer held ~13 s.
   - Depth noise was 0.42 m/s before `alignAffine` and 0.13–0.16 m/s after.

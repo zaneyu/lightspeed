@@ -3,6 +3,7 @@ import {
   DepthCalibrator,
   REST_INVERSE,
   describe,
+  depthInputWidth,
   dopplerShift,
   faceDistance,
   alignAffine,
@@ -58,6 +59,14 @@ suite('Doppler', () => {
 });
 
 suite('helpers', () => {
+  it('rounds and bounds requested model widths while keeping the default unchanged', () => {
+    for (const value of [null, '', '  ', 'nope', 'Infinity']) expect(depthInputWidth(value)).toBe(392);
+    for (const width of [182, 266, 308, 392, 518]) expect(depthInputWidth(String(width))).toBe(width);
+    expect(depthInputWidth('300')).toBe(294);
+    expect(depthInputWidth('307')).toBe(308);
+    expect(depthInputWidth('-14')).toBe(182);
+    expect(depthInputWidth('1000')).toBe(518);
+  });
   it('round-trips the speed dial', () => {
     for (const s of [0.5, 1.4, 3, 30, 250]) expect(sliderToSpeed(speedToSlider(s))).toBeCloseTo(s, 6);
     expect(sliderToSpeed(1)).toBe(Infinity);
