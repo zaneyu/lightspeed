@@ -198,16 +198,37 @@ void main() {
   gMaxK = float(max(uCount - 1, 0));
   float framesPerMetre = invC / uDt;
 
-  // The light reaching us now left the object when it was at distance z,
-  // which depends on where it was then: iterate to the fixed point.
+  // March from now into history and choose the first visible crossing. Starting
+  // a fixed point on today's background can skip a near hand that has moved on.
   float z = depthAt(uv, 0.0);
   float k = 0.0;
-  for (int i = 0; i < 3; i++) {
-    k = min(z * framesPerMetre, gMaxK);
-    z = depthAt(uv, k);
+  float wanted = 0.0;
+  if (framesPerMetre > 0.0 && z > 0.0) {
+    float previousK = 0.0;
+    float previousG = z * framesPerMetre;
+    float stepK = max(2.0, gMaxK / 96.0);
+    bool found = false;
+    for (int tap = 1; tap <= 96; tap++) {
+      float currentK = min(float(tap) * stepK, gMaxK);
+      float currentG = depthAt(uv, currentK) * framesPerMetre - currentK;
+      if (currentG <= 0.0) {
+        float interpolated = previousK + (currentK - previousK) * previousG / (previousG - currentG);
+        k = clamp(depthAt(uv, interpolated) * framesPerMetre, previousK, currentK);
+        wanted = k;
+        found = true;
+        break;
+      }
+      if (currentK >= gMaxK) break;
+      previousK = currentK;
+      previousG = currentG;
+    }
+    if (!found) {
+      // The visible light is older than the buffer: keep the existing fade.
+      z = depthAt(uv, gMaxK);
+      wanted = z * framesPerMetre;
+      k = min(wanted, gMaxK);
+    } else z = depthAt(uv, k);
   }
-  float wanted = z * framesPerMetre;
-  k = min(wanted, gMaxK);
 
   float k0 = floor(k);
   vec3 c0 = texture(uFrames, vec3(uv, layerOf(k0))).rgb;
@@ -449,7 +470,7 @@ export class Renderer {
 
   render(p: RenderParams): void {
     const gl = this.gl;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1);
     const w = Math.round(this.canvas.clientWidth * dpr);
     const h = Math.round(this.canvas.clientHeight * dpr);
     if (this.canvas.width !== w || this.canvas.height !== h) {

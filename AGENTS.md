@@ -53,7 +53,7 @@ npm run build       # typecheck + vite build -> dist/ (~100 MB, includes model)
 
 ## Physics in one paragraph
 
-For each pixel, solve `k = z(k) / c / dt` by 3 fixed-point iterations: the light arriving now left the object when it was at distance `z`, which depends on when. Blend frames `floor(k)` and `floor(k)+1`. Velocity is `(depth(k) - depth(k+span)) / (span·dt)` over 0.35 s on the camera (0.2 s in the test room). It is the median of 5 taps 3 depth texels apart, so silhouettes of sideways motion don't count. A dead zone sits under it:
+For each pixel, solve `k = z(k) / c / dt` at the first visible sign crossing of `g(k) = z(k)/(c·dt) - k`, marching from now into history in `max(2, maxK/96)`-frame steps with at most 96 taps. Interpolate the first bracket, then apply one fixed-point refinement clamped inside it. Real light uses k = 0; no crossing uses the oldest depth and existing horizon fade. The CPU mirror is `firstRetardedRoot`. Canvas DPR is capped at 1 to pay for the march. Blend frames `floor(k)` and `floor(k)+1`. Velocity is `(depth(k) - depth(k+span)) / (span·dt)` over 0.35 s on the camera (0.2 s in the test room). It is the median of 5 taps 3 depth texels apart, so silhouettes of sideways motion don't count. A dead zone sits under it:
 - camera: `max(0.12, 2 × measured median depth noise)`, capped at 0.6 m/s, raised per pixel to `2 × uNoise` where that pixel's depth chronically flickers;
 - test room: 0.12 m/s.
 

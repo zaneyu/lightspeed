@@ -5,6 +5,7 @@ import {
   describe,
   dopplerShift,
   faceDistance,
+  firstRetardedRoot,
   alignAffine,
   medianInBox,
   invert3,
@@ -58,6 +59,36 @@ suite('Doppler', () => {
 });
 
 suite('helpers', () => {
+  it('finds the static retarded delay and the most recent near-object root', () => {
+    const framesPerMetre = 30 / 1.4;
+    expect(firstRetardedRoot(() => 2.5, framesPerMetre, 179)).toBeCloseTo(2.5 * framesPerMetre, 8);
+    const depth = (k: number) => k >= 10 && k <= 13 ? 0.5 : 4;
+    const root = firstRetardedRoot(depth, framesPerMetre, 179);
+    expect(root).toBeCloseTo(0.5 * framesPerMetre, 8);
+    expect(root).toBeGreaterThanOrEqual(10);
+    expect(root).toBeLessThanOrEqual(13);
+    // CPU-only baseline: the old fixed point starts on the background and stays there.
+    let previous = 0;
+    for (let i = 0; i < 3; i++) previous = depth(previous) * framesPerMetre;
+    expect(previous).toBeCloseTo(4 * framesPerMetre, 8);
+  });
+
+  it('uses the current frame for real light and reports roots beyond the horizon as absent', () => {
+    expect(firstRetardedRoot(() => { throw new Error('No march for real light'); }, 0, 179)).toBe(0);
+    expect(firstRetardedRoot(() => 6, 30 / 0.5, 179)).toBeNull();
+    expect(firstRetardedRoot(() => 1, 30, 0)).toBeNull();
+    expect(firstRetardedRoot(() => 0, 30, 0)).toBe(0);
+  });
+
+  it('includes the last partial step, keeps refinement inside the first bracket and bounds work', () => {
+    expect(firstRetardedRoot(() => 1.75, 10, 17.5)).toBeCloseTo(17.5, 8);
+    const discontinuous = (k: number) => k < 10 ? 4 : 0.2;
+    expect(firstRetardedRoot(discontinuous, 30 / 1.4, 179)).toBeGreaterThanOrEqual(8);
+    expect(firstRetardedRoot(discontinuous, 30 / 1.4, 179)).toBeLessThanOrEqual(10);
+    let taps = 0;
+    expect(firstRetardedRoot(() => { taps++; return 100; }, 20, 1000)).toBeNull();
+    expect(taps).toBe(97); // initial depth plus at most 96 march taps
+  });
   it('round-trips the speed dial', () => {
     for (const s of [0.5, 1.4, 3, 30, 250]) expect(sliderToSpeed(speedToSlider(s))).toBeCloseTo(s, 6);
     expect(sliderToSpeed(1)).toBe(Infinity);

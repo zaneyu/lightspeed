@@ -140,6 +140,28 @@ export function lightDelay(metres: number, speed: number): number {
   return Number.isFinite(speed) ? metres / speed : 0;
 }
 
+/** CPU mirror of the shader's bounded, most-recent retarded-time crossing. */
+export function firstRetardedRoot(depthAtK: (k: number) => number, framesPerMetre: number, maxK: number): number | null {
+  if (framesPerMetre === 0) return 0;
+  if (!Number.isFinite(framesPerMetre) || framesPerMetre < 0 || !Number.isFinite(maxK) || maxK < 0) return null;
+  let previousK = 0;
+  let previousG = depthAtK(0) * framesPerMetre;
+  if (previousG <= 0) return 0;
+  const stepK = Math.max(2, maxK / 96);
+  for (let tap = 1; tap <= 96; tap++) {
+    const currentK = Math.min(tap * stepK, maxK);
+    const currentG = depthAtK(currentK) * framesPerMetre - currentK;
+    if (currentG <= 0) {
+      const interpolated = previousK + (currentK - previousK) * previousG / (previousG - currentG);
+      return Math.max(previousK, Math.min(currentK, depthAtK(interpolated) * framesPerMetre));
+    }
+    if (currentK >= maxK) break;
+    previousK = currentK;
+    previousG = currentG;
+  }
+  return null;
+}
+
 /**
  * Turns Depth Anything's relative inverse depth (bigger = nearer, arbitrary
  * scale) into metres. A robust 2nd–98th percentile range, smoothed over time
