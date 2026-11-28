@@ -47,6 +47,7 @@ Recorded video takes precedence over `?source=`. Its history and depth/noise sta
 | `T` | Time map: colour each pixel by how old its light is |
 | `Z` | Show the depth map |
 | `M` | Mirror |
+| `N` | Show now: outline the newest depth over the delayed picture |
 | `C` | Depth calibration: nearest thing, back of the room, and the face-based scale |
 | `F` | Full screen |
 | `H` | Hide the controls |

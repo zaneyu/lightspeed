@@ -10,7 +10,7 @@ export interface TourHost {
   source: Source;
   getSpeed(): number;
   setSpeed(speed: number): void;
-  setView(view: { split?: boolean; mode?: 0 | 1 | 2; doppler?: boolean }): void;
+  setView(view: { split?: boolean; mode?: 0 | 1 | 2; doppler?: boolean; ghost?: boolean }): void;
   flash(): void;
 }
 
@@ -24,6 +24,7 @@ interface Step {
   sweepTo?: number; // animate the dial from its current position to this speed
   split?: boolean;
   mode?: 0 | 1 | 2;
+  ghost?: boolean;
   flashes?: number[]; // ms into the step
 }
 
@@ -34,9 +35,10 @@ const STEPS: Step[] = [
   { title: 'Now light crawls at walking pace.', body: '1.4 metres a second. The far side of the room is now seconds in the past.', ms: 6000, sweepTo: WALKING },
   {
     title: 'Wave at the camera.',
-    body: 'Your hand reaches the screen before your body does.',
+    body: 'Your hand reaches the screen before your body does. The white outline is where you really are.',
     scene: { title: 'Watch the two clocks.', body: 'The far clock runs behind the near one: its light set off earlier.' },
     ms: 7500,
+    ghost: true,
   },
   {
     title: 'Lean in fast, then back.',
@@ -99,7 +101,7 @@ export class Tour {
     this.index = -1;
     this.el.hidden = true;
     if (reset) {
-      this.host.setView({ split: false, mode: 0, doppler: true });
+      this.host.setView({ split: false, mode: 0, doppler: true, ghost: false });
       this.host.setSpeed(WALKING);
     }
     this.onChange(false);
@@ -116,7 +118,8 @@ export class Tour {
     const speed = this.host.source === 'scene' && step.scene?.speed !== undefined ? step.scene.speed : step.speed;
     if (speed !== undefined) this.host.setSpeed(speed);
     if (step.sweepTo !== undefined) this.sweepFrom = speedToSlider(this.host.getSpeed());
-    this.host.setView({ split: step.split, mode: step.mode, doppler: true });
+    this.host.setView({ split: step.split, mode: step.mode, doppler: true,
+      ghost: this.host.source === 'camera' && step.ghost === true });
   }
 
   private tick = (now: number): void => {

@@ -34,7 +34,7 @@ The laptop sits on the table, facing the judges, about 1–2 m away. If nobody t
    - Pushing an open hand quickly towards the lens and back works well.
    - Waving side to side gives no colour, which is correct: the Doppler effect here is only for motion along the line of sight. "That's the real relativistic Doppler factor, √((1+β)/(1−β)), at a speed of light you could outrun."
 4. **The flash (10 s).** Press `Space`. "That's a camera flash at 1.4 m/s. Watch it crawl out across the room and come back." Then press `S` and flash again: the real-light half lights up instantly, the slow half sweeps.
-5. **Catch the photon (10 s).** A teammate stands 2 m back. The judge tries to high-five the teammate *on screen*. They can't: the teammate on screen is only where they were seconds ago.
+5. **Catch the photon (10 s).** Press `N` to show where things are now. A teammate stands 2 m back. The judge tries to high-five the teammate *on screen*. They can't: the teammate on screen is only where they were seconds ago. The white outline shows the present position.
 6. **Close (5 s).** Press `T`. "Blue is light from now, red set off seconds ago. You're always seeing the past; we made it big enough to see."
 
 ## Likely questions

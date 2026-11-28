@@ -80,6 +80,7 @@ const state = {
   faceSeenAt: -Infinity,
   depthNoise: 0, // typical apparent depth speed of still things (m/s), camera only
   doppler: true,
+  ghost: false,
   split: false,
   mode: 0 as RenderParams['mode'],
   mirror: true,
@@ -135,6 +136,7 @@ function setToggle(name: string, on: boolean): void {
   const btn = document.querySelector<HTMLButtonElement>(`[data-toggle="${name}"]`);
   btn?.setAttribute('aria-pressed', String(on));
   if (name === 'doppler') state.doppler = on;
+  if (name === 'ghost') state.ghost = on;
   if (name === 'split') state.split = on;
   if (name === 'mirror') state.mirror = on;
   if (name === 'timemap' || name === 'depth') {
@@ -174,9 +176,10 @@ const tour = new Tour(
     },
     getSpeed: () => state.speed,
     setSpeed,
-    setView: ({ split, mode, doppler }) => {
+    setView: ({ split, mode, doppler, ghost }) => {
       if (split !== undefined) setToggle('split', split);
       if (doppler !== undefined) setToggle('doppler', doppler);
+      if (ghost !== undefined) setToggle('ghost', ghost);
       if (mode === 0) {
         setToggle('timemap', false);
         setToggle('depth', false);
@@ -254,6 +257,7 @@ window.addEventListener('keydown', (e) => {
     case 't': return toggle('timemap');
     case 'z': return toggle('depth');
     case 'm': return toggle('mirror');
+    case 'n': return toggle('ghost');
     case 'c': return toggleCalibrate();
     case 'f': return toggleFullscreen();
     case 'h': return toggleQuiet();
@@ -586,6 +590,7 @@ function loop(now: number): void {
       frameDt: state.frameDt,
       mode: state.mode,
       doppler: state.doppler,
+      ghost: state.ghost,
       beaming: 1.5,
       split: state.split,
       mirror: state.mirror,

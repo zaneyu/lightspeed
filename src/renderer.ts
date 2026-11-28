@@ -17,6 +17,7 @@ export interface RenderParams {
   frameDt: number; // seconds between buffered frames
   mode: 0 | 1 | 2; // 0 scene, 1 time map, 2 depth map
   doppler: boolean;
+  ghost: boolean;
   beaming: number;
   split: boolean;
   mirror: boolean;
@@ -96,6 +97,7 @@ uniform float uDt;                // seconds between stored frames
 uniform float uInvC;              // 1 / speed of light in s/m (0 = real light)
 uniform int uMode;                // 0 picture, 1 time map, 2 depth map
 uniform float uDoppler;           // 1 = apply Doppler colour
+uniform float uGhost;             // 1 = outline the newest depth over the delayed picture
 uniform float uBeaming;           // exponent of the brightness change (1/s)^b
 uniform mat3 uRestInv;            // RGB -> weights of the three rest primaries
 uniform float uVelFrames;         // frames between the two depths used for velocity
@@ -256,6 +258,16 @@ void main() {
     col = turbo(1.0 - clamp((z - 0.3) / 7.0, 0.0, 1.0));
   }
 
+  if (uGhost > 0.5) {
+    // Actual depth storage is colour-sized when upsampled, model-sized otherwise.
+    vec2 offset = 1.5 / vec2(textureSize(uDepths, 0).xy);
+    float newest = depthAt(uv, 0.0);
+    float jump = max(max(abs(depthAt(uv + vec2(offset.x, 0.0), 0.0) - newest),
+                         abs(depthAt(uv - vec2(offset.x, 0.0), 0.0) - newest)),
+                     max(abs(depthAt(uv + vec2(0.0, offset.y), 0.0) - newest),
+                         abs(depthAt(uv - vec2(0.0, offset.y), 0.0) - newest))) / max(newest, 1e-4);
+    col = mix(col, vec3(1.0), 0.55 * smoothstep(0.12, 0.25, jump));
+  }
   if (uSplit > 0.5 && abs(vUv.x - 0.5) < 0.0012) col = vec3(1.0);
   outColor = vec4(col, 1.0);
 }`;
@@ -481,6 +493,7 @@ export class Renderer {
     gl.uniform1f(this.u('uInvC'), p.invSpeed);
     gl.uniform1i(this.u('uMode'), p.mode);
     gl.uniform1f(this.u('uDoppler'), p.doppler ? 1 : 0);
+    gl.uniform1f(this.u('uGhost'), p.ghost ? 1 : 0);
     gl.uniform1f(this.u('uBeaming'), p.beaming);
     gl.uniformMatrix3fv(this.u('uRestInv'), false, REST_INVERSE);
     // Shorter spans are noisier, longer ones smear motion.
