@@ -3,6 +3,8 @@ dist/
 public/models/
 public/ort/
 public/mediapipe/
+public/clips/*
+!public/clips/.gitkeep
 .DS_Store
 *.log
 .env*

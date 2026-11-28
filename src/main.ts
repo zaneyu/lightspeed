@@ -28,6 +28,7 @@ import type { SceneIn, SceneOut } from './synthetic.worker';
 import type { WorkerIn, WorkerOut } from './depth.worker';
 import { FaceFinder } from './face';
 import { Tour, type Source } from './tour';
+import { localClipUrl, VideoClock } from './video-source';
 
 // History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
 const BUFFER_SECONDS = 6;
@@ -304,6 +305,27 @@ async function startCamera(): Promise<void> {
   video.playsInline = true;
   video.srcObject = stream;
   await video.play();
+  await runVideo(video);
+}
+
+/** File playback shares the exact camera depth/rendering pipeline. */
+async function startClip(path: string): Promise<void> {
+  const url = localClipUrl(path, location.href);
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.loop = true;
+  video.src = url.href;
+  await video.play();
+  setToggle('mirror', false);
+  await runVideo(video, decodeURIComponent(url.pathname.split('/').pop() || 'video'));
+}
+
+async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<void> {
+  const playing = clipName ? `Playing ${clipName} on a loop` : '';
+  const clock = new VideoClock();
+  let inferenceEpoch = 0;
+  let refillDepthHistory = false;
 
   const aspect = video.videoHeight / video.videoWidth;
   const depthWidth = 392; // a multiple of Depth Anything's 14-pixel patches
@@ -320,7 +342,7 @@ async function startCamera(): Promise<void> {
   const depthMetres = new Float32Array(depthWidth * depthHeight).fill(state.near);
   const scratch = new Float32Array(depthWidth * depthHeight);
   const depthHalf = new Uint16Array(depthWidth * depthHeight).fill(toHalf(state.near));
-  const calibrator = new DepthCalibrator(0.05); // slow: alignAffine already handles frame-to-frame flicker
+  let calibrator = new DepthCalibrator(0.05); // slow: alignAffine already handles frame-to-frame flicker
   const steadyDisparity = new Float32Array(depthWidth * depthHeight);
   const noiseMap = new Float32Array(depthWidth * depthHeight);
   const noiseHalf = new Uint16Array(depthWidth * depthHeight);
@@ -342,20 +364,25 @@ async function startCamera(): Promise<void> {
   const worker = new Worker(new URL('./depth.worker.ts', import.meta.url), { type: 'module' });
   const base = new URL(import.meta.env.BASE_URL, location.href).href;
   worker.postMessage({ type: 'init', base, width: depthWidth, height: depthHeight } satisfies WorkerIn);
-  statusEl.textContent = 'Loading the depth model…';
+  statusEl.textContent = `${playing ? playing + '. ' : ''}Loading the depth model…`;
 
   worker.onmessage = (e: MessageEvent<WorkerOut>) => {
     const msg = e.data;
     if (msg.type === 'progress') {
-      statusEl.textContent = `Loading the depth model: ${Math.round(msg.fraction * 100)}%`;
+      statusEl.textContent = `${playing ? playing + '. ' : ''}Loading the depth model: ${Math.round(msg.fraction * 100)}%`;
     } else if (msg.type === 'ready') {
       state.device = msg.device === 'webgpu' ? 'WebGPU' : 'CPU (WebAssembly)';
-      statusEl.textContent = '';
+      statusEl.textContent = playing;
       busy = false;
     } else if (msg.type === 'error') {
-      statusEl.textContent = `Depth model failed: ${msg.message}. Showing the camera with flat depth; try the test room instead.`;
+      statusEl.textContent = `Depth model failed: ${msg.message}. Showing the ${clipName ? 'video' : 'camera'} with flat depth; try the test room instead.`;
       busy = true;
     } else if (msg.type === 'depth') {
+      busy = false;
+      if (inferenceEpoch !== clock.epoch) return;
+      // Do not compare the first fresh post-loop depth map against placeholder
+      // flat-depth frames captured while its inference was still pending.
+      if (refillDepthHistory) { r.reset(); refillDepthHistory = false; }
       // Cancel the model's whole-frame flicker against the previous (aligned) map.
       if (haveDepth) alignAffine(msg.data, steadyDisparity, msg.data);
       steadyDisparity.set(msg.data);
@@ -396,14 +423,27 @@ async function startCamera(): Promise<void> {
 
   // requestVideoFrameCallback fires once per real camera frame; its mediaTime
   // gives the true frame interval, which sets how many seconds a layer is worth.
-  let lastMediaTime = -1;
   const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
     // _now is the frame's presentation time in ms; it also timestamps face detection.
-    if (lastMediaTime >= 0) {
-      const dt = meta.mediaTime - lastMediaTime;
-      if (dt > 1 / 120 && dt < 0.2) state.frameDt += (dt - state.frameDt) * 0.05;
+    const { wrapped, dt } = clock.observe(meta.mediaTime);
+    if (wrapped) {
+      r.reset();
+      haveDepth = false;
+      lastDisparity = null;
+      lastDepthAt = lastFaceAt = 0;
+      calibrator = new DepthCalibrator(0.05);
+      steadyDisparity.fill(0);
+      depthMetres.fill(state.near);
+      depthHalf.fill(toHalf(state.near));
+      noiseMap.fill(0);
+      noiseHalf.fill(0);
+      r.setNoise(noiseHalf);
+      state.depthNoise = state.depthFps = 0;
+      state.faceMetres = NaN;
+      state.flashAt = -Infinity;
+      refillDepthHistory = true;
     }
-    lastMediaTime = meta.mediaTime;
+    if (dt !== null && dt > 1 / 120 && dt < 0.2) state.frameDt += (dt - state.frameDt) * 0.05;
     r.pushFrame(video, depthHalf);
     if (finder && autoScaleInput.checked && lastDisparity && _now - lastFaceAt > 200) {
       lastFaceAt = _now;
@@ -411,8 +451,13 @@ async function startCamera(): Promise<void> {
     }
     if (!busy) {
       busy = true;
+      const epoch = clock.epoch;
       createImageBitmap(video, { resizeWidth: depthWidth, resizeHeight: depthHeight, resizeQuality: 'medium' })
-        .then((bitmap) => worker.postMessage({ type: 'frame', bitmap } satisfies WorkerIn, [bitmap]))
+        .then((bitmap) => {
+          if (epoch !== clock.epoch) { bitmap.close(); busy = false; return; }
+          inferenceEpoch = epoch;
+          worker.postMessage({ type: 'frame', bitmap } satisfies WorkerIn, [bitmap]);
+        })
         .catch(() => (busy = false));
     }
     video.requestVideoFrameCallback(onFrame);
@@ -495,13 +540,14 @@ function loop(now: number): void {
   requestAnimationFrame(loop);
 }
 
-async function begin(source: 'camera' | 'scene'): Promise<void> {
+async function begin(source: 'camera' | 'scene', clip?: string): Promise<void> {
   const buttons = start.querySelectorAll<HTMLButtonElement>('button');
   buttons.forEach((b) => (b.disabled = true));
   $('start-error').textContent = '';
   state.source = source;
   try {
-    if (source === 'camera') await startCamera();
+    if (clip) await startClip(clip);
+    else if (source === 'camera') await startCamera();
     else startScene();
     start.hidden = true;
     hud.hidden = false;
@@ -510,7 +556,9 @@ async function begin(source: 'camera' | 'scene'): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     $('start-error').textContent =
-      source === 'camera'
+      clip
+        ? `The video didn't start (${message}). Check the clip path under public/clips/.`
+        : source === 'camera'
         ? `The camera didn't start (${message}). Allow camera access in the browser, or use the test room.`
         : `The test room didn't start: ${message}`;
     buttons.forEach((b) => (b.disabled = false));
@@ -522,4 +570,6 @@ $('use-scene').addEventListener('click', () => void begin('scene'));
 
 // ?source=scene or ?source=camera skips the start screen (handy for agents and demos).
 const requested = params.get('source');
-if (requested === 'scene' || requested === 'camera') void begin(requested);
+const clip = params.get('video');
+if (clip) void begin('camera', clip);
+else if (requested === 'scene' || requested === 'camera') void begin(requested);

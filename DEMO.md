@@ -4,6 +4,7 @@ The laptop sits on the table, facing the judges, about 1–2 m away. If nobody t
 
 ## Before judging
 
+- [ ] Record a 60–90 s clip in good light (QuickTime → New Movie Recording, 720p), and put it in `public/clips/` as a fallback. Open it with `?video=clips/demo.mp4`; `M` still toggles mirror.
 - [ ] Run `npm run dev` and open `http://localhost:5176/?source=camera` in Chrome. Use full screen (`F`), and turn the Wi-Fi off to prove it runs offline.
 - [ ] Check the stats at the bottom right:
   - Depth should be ≥ 9 fps on WebGPU.

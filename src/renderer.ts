@@ -358,6 +358,12 @@ export class Renderer {
     return Math.max(0, this.count - 1) * frameDt;
   }
 
+  /** Old layers remain allocated, but are no longer addressable as history. */
+  reset(): void {
+    this.head = -1;
+    this.count = 0;
+  }
+
   /** Store the newest frame and the depth map (metres, half floats, top row first) that goes with it. */
   pushFrame(source: TexImageSource, depthHalf: Uint16Array): void {
     const gl = this.gl;

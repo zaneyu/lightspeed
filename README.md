@@ -20,6 +20,18 @@ Choose **Use the camera**, or **Use the test room** for a ray-traced room with e
 
 The 60-second table demo is in [DEMO.md](DEMO.md).
 
+### URL options
+
+| Option | Effect |
+| --- | --- |
+| `?source=scene` | Start the test room without a camera |
+| `?source=camera` | Start the webcam |
+| `?video=clips/demo.mp4` | Loop a locally served recording from `public/clips/` through the camera pipeline; mirror starts off, and `M` still toggles it |
+| `?fov=70` | Set the horizontal field of view used for face scaling |
+| `?upsample=0` | Disable the colour-guided depth upsample |
+
+Recorded video takes precedence over `?source=`. Its history and depth/noise state reset at each loop seam, so the horizon refills rather than joining the end of the recording to its beginning. Clips stay local and are not committed to the repo.
+
 `npm test` runs the physics unit tests. `npm run build` writes a static site to `dist/`.
 
 ## Controls
