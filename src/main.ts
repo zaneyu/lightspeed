@@ -1,3 +1,11 @@
+// App wiring: start screen -> a source (camera + depth worker, or the test
+// room) -> Renderer, plus the controls and a render loop.
+//
+// Data flow for the camera:
+//   video frame --(every frame)--> Renderer.pushFrame(frame, latest depth)
+//   video frame --(when worker idle)--> depth.worker --> DepthCalibrator
+//     --> temporal smoothing --> half floats --> reused for every frame until
+//     the next depth map arrives (depth runs slower than video).
 import './style.css';
 import {
   DepthCalibrator,
@@ -16,6 +24,7 @@ import { Renderer, type RenderParams } from './renderer';
 import { SyntheticScene } from './synthetic';
 import type { WorkerIn, WorkerOut } from './depth.worker';
 
+// History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
 const BUFFER_SECONDS = 6;
 const NOMINAL_FPS = 30;
 const LAYERS = BUFFER_SECONDS * NOMINAL_FPS;
@@ -36,6 +45,7 @@ const calibrateEl = $<HTMLElement>('calibrate');
 const nearInput = $<HTMLInputElement>('near');
 const farInput = $<HTMLInputElement>('far');
 
+/** Everything the UI controls; read by the render loop every frame. */
 const state = {
   speed: 3,
   doppler: true,
@@ -45,7 +55,7 @@ const state = {
   near: Number(nearInput.value),
   far: Number(farInput.value),
   frameDt: 1 / NOMINAL_FPS,
-  farMetres: 6,
+  farMetres: 6, // 95th-percentile depth: "the back of the room" in the caption
   depthFps: 0,
   renderFps: 0,
   device: '',
@@ -55,6 +65,7 @@ let renderer: Renderer | null = null;
 
 // ---------- Controls ----------
 
+// Preset labels sit under the dial at their own speeds (the dial is logarithmic).
 const presetButtons = [...SPEED_PRESETS]
   .sort((a, b) => speedToSlider(a.speed) - speedToSlider(b.speed))
   .map((preset) => {
@@ -79,6 +90,7 @@ function setSpeed(speed: number): void {
 
 dial.addEventListener('input', () => setSpeed(sliderToSpeed(Number(dial.value))));
 
+/** Toggles are <button data-toggle aria-pressed>. Time map and depth map are mutually exclusive. */
 function setToggle(name: string, on: boolean): void {
   const btn = document.querySelector<HTMLButtonElement>(`[data-toggle="${name}"]`);
   btn?.setAttribute('aria-pressed', String(on));
@@ -167,6 +179,7 @@ function makeRenderer(spec: ConstructorParameters<typeof Renderer>[1]): Renderer
   return new Renderer(view, spec);
 }
 
+/** Camera source: sets up the Renderer, the depth worker and a per-video-frame callback. */
 async function startCamera(): Promise<void> {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
@@ -195,7 +208,8 @@ async function startCamera(): Promise<void> {
   const depthHalf = new Uint16Array(depthWidth * depthHeight).fill(toHalf(state.near));
   const calibrator = new DepthCalibrator();
   let haveDepth = false;
-  let busy = true; // until the model is ready
+  // Backpressure: only one inference in flight. Starts true until the model is ready.
+  let busy = true;
   let lastDepthAt = 0;
 
   const worker = new Worker(new URL('./depth.worker.ts', import.meta.url), { type: 'module' });
@@ -228,6 +242,8 @@ async function startCamera(): Promise<void> {
     }
   };
 
+  // requestVideoFrameCallback fires once per real camera frame; its mediaTime
+  // gives the true frame interval, which sets how many seconds a layer is worth.
   let lastMediaTime = -1;
   const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
     if (lastMediaTime >= 0) {
@@ -247,6 +263,7 @@ async function startCamera(): Promise<void> {
   video.requestVideoFrameCallback(onFrame);
 }
 
+/** Test-room source: a ray-traced room with exact depth, on a fixed 30 fps simulation clock. */
 function startScene(): void {
   const scene = new SyntheticScene(480, 270, 192, 108);
   const r = makeRenderer({ frameWidth: 640, frameHeight: 360, depthWidth: 192, depthHeight: 108, layers: LAYERS });
@@ -283,6 +300,7 @@ function startScene(): void {
 
 // ---------- Main loop ----------
 
+// Render loop: one draw per display frame, DOM text updated ~2.5 times a second.
 let lastFrame = performance.now();
 let lastStats = 0;
 function loop(now: number): void {
@@ -338,5 +356,6 @@ async function begin(source: 'camera' | 'scene'): Promise<void> {
 $('use-camera').addEventListener('click', () => void begin('camera'));
 $('use-scene').addEventListener('click', () => void begin('scene'));
 
+// ?source=scene or ?source=camera skips the start screen (handy for agents and demos).
 const requested = new URLSearchParams(location.search).get('source');
 if (requested === 'scene' || requested === 'camera') void begin(requested);

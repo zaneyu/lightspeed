@@ -1,6 +1,15 @@
 // WebGL2 renderer: a ring buffer of recent video frames (and the depth map
 // that went with each), and a shader that shows every pixel as it was when its
 // light left the scene.
+//
+// Conventions an editor must keep consistent (see AGENTS.md):
+// - "k" is always "frames ago": k = 0 is the newest frame (layer `head`).
+// - Colour frames are flipped on upload (UNPACK_FLIP_Y), so uv.y = 0 is the
+//   bottom of the picture. Depth maps are uploaded top row first and NOT
+//   flipped, so depthAt() samples at 1 - uv.y. Change one, change the other.
+// - Depth is in metres (half floats). Radial velocity > 0 means receding.
+// - The colour maths here is mirrored in physics.ts (dopplerShift, spectralRgb)
+//   so it can be unit-tested. Change both together.
 import { REST_INVERSE } from './physics';
 
 export interface RenderParams {
@@ -14,6 +23,7 @@ export interface RenderParams {
   timeMapSeconds: number; // delay shown as the top of the time-map colour scale
 }
 
+// Fullscreen triangle generated from gl_VertexID: no vertex buffers needed.
 const VERT = `#version 300 es
 out vec2 vUv;
 void main() {
@@ -22,6 +32,8 @@ void main() {
   gl_Position = vec4(p, 0.0, 1.0);
 }`;
 
+// Copies a 2D texture into one layer of the frame array (via an FBO), because
+// texSubImage3D can't take a <video> with a resize in one step.
 const BLIT = `#version 300 es
 precision highp float;
 uniform sampler2D uSrc;
@@ -34,29 +46,30 @@ precision highp float;
 precision highp int;
 precision highp sampler2DArray;
 
-uniform sampler2DArray uFrames;
-uniform sampler2DArray uDepths;
-uniform int uHead;
-uniform int uCount;
-uniform int uLayers;
-uniform float uDt;
-uniform float uInvC;
-uniform int uMode;
-uniform float uDoppler;
-uniform float uBeaming;
-uniform mat3 uRestInv;
-uniform float uVelFrames;
-uniform vec2 uScale;
-uniform float uMirror;
-uniform float uSplit;
-uniform float uTimeMapSeconds;
-uniform vec2 uDepthTexel;
+uniform sampler2DArray uFrames;   // RGBA8 colour history, one layer per frame
+uniform sampler2DArray uDepths;   // R16F depth history in metres, same layers
+uniform int uHead;                // layer holding the newest frame
+uniform int uCount;               // how many layers are filled (<= uLayers)
+uniform int uLayers;              // ring size
+uniform float uDt;                // seconds between stored frames
+uniform float uInvC;              // 1 / speed of light in s/m (0 = real light)
+uniform int uMode;                // 0 picture, 1 time map, 2 depth map
+uniform float uDoppler;           // 1 = apply Doppler colour
+uniform float uBeaming;           // exponent of the brightness change (1/s)^b
+uniform mat3 uRestInv;            // RGB -> weights of the three rest primaries
+uniform float uVelFrames;         // frames between the two depths used for velocity
+uniform vec2 uScale;              // cover-fit crop of the picture
+uniform float uMirror;            // 1 = flip horizontally (selfie view)
+uniform float uSplit;             // 1 = left half shows real light
+uniform float uTimeMapSeconds;    // delay at the top of the time-map colour scale
+uniform vec2 uDepthTexel;         // size of one depth texel in uv
 
 in vec2 vUv;
 out vec4 outColor;
 
-float gMaxK;
+float gMaxK; // oldest available "frames ago" (uCount - 1)
 
+// Ring-buffer layer for the frame captured k frames before the newest.
 float layerOf(float k) {
   int i = uHead - int(k + 0.5);
   if (i < 0) i += uLayers;
@@ -68,6 +81,8 @@ float depthAt(vec2 uv, float k) {
   return texture(uDepths, vec3(uv.x, 1.0 - uv.y, layerOf(k))).r;
 }
 
+// Rate of change of depth (m/s) at the moment the light we show left, from
+// two depth maps uVelFrames apart.
 float velAt(vec2 uv, float k) {
   float span = min(uVelFrames, gMaxK - k);
   if (span < 1.0) return 0.0;
@@ -93,6 +108,7 @@ float radialVelocity(vec2 uv, float k) {
   return sign(m) * max(abs(m) - 0.12, 0.0); // ignore depth-model jitter
 }
 
+// Wyman, Sloan & Shirley (2013) piecewise-Gaussian fit to the CIE 1931 observer.
 float lobe(float x, float mu, float s1, float s2) {
   float t = (x - mu) / (x < mu ? s1 : s2);
   return exp(-0.5 * t * t);
@@ -151,6 +167,8 @@ void main() {
   vec3 c1 = texture(uFrames, vec3(uv, layerOf(min(k0 + 1.0, gMaxK)))).rgb;
   vec3 lin = toLinear(mix(c0, c1, k - k0));
 
+  // Doppler: split the colour into three primaries, shift each primary's
+  // wavelength by s, and recombine. At rest (s = 1) this is the identity.
   if (uDoppler > 0.5 && invC > 0.0) {
     float beta = clamp(radialVelocity(uv, k) * invC, -0.95, 0.95);
     float s = sqrt((1.0 + beta) / (1.0 - beta));
@@ -201,6 +219,7 @@ function program(gl: WebGL2RenderingContext, frag: string): WebGLProgram {
   return p;
 }
 
+/** Sizes of the GPU history. Colour and depth may differ in resolution. */
 export interface BufferSpec {
   frameWidth: number;
   frameHeight: number;
@@ -209,6 +228,11 @@ export interface BufferSpec {
   layers: number;
 }
 
+/**
+ * Owns the GPU history and draws the slowed-light view.
+ * Call pushFrame() once per captured frame and render() once per display frame;
+ * they are independent, so a 30 fps camera still renders at 60 fps.
+ */
 export class Renderer {
   readonly gl: WebGL2RenderingContext;
   private blitProg: WebGLProgram;
@@ -218,14 +242,14 @@ export class Renderer {
   private depths: WebGLTexture;
   private fbo: WebGLFramebuffer;
   private uniforms = new Map<string, WebGLUniformLocation | null>();
-  private head = -1;
-  count = 0;
+  private head = -1; // layer of the newest frame
+  count = 0; // filled layers; grows to spec.layers then stays
 
   constructor(private canvas: HTMLCanvasElement, readonly spec: BufferSpec) {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
     if (!gl) throw new Error('This browser has no WebGL2.');
     this.gl = gl;
-    gl.getExtension('EXT_color_buffer_float');
+    gl.getExtension('EXT_color_buffer_float'); // not strictly needed for R16F sampling; harmless
     this.blitProg = program(gl, BLIT);
     this.mainProg = program(gl, MAIN);
     gl.bindVertexArray(gl.createVertexArray());
@@ -317,6 +341,7 @@ export class Renderer {
     gl.uniform1f(this.u('uDoppler'), p.doppler ? 1 : 0);
     gl.uniform1f(this.u('uBeaming'), p.beaming);
     gl.uniformMatrix3fv(this.u('uRestInv'), false, REST_INVERSE);
+    // Velocity is measured over ~0.2 s: shorter is noisier, longer smears motion.
     gl.uniform1f(this.u('uVelFrames'), Math.max(2, Math.round(0.2 / p.frameDt)));
     gl.uniform2f(this.u('uScale'), scale[0], scale[1]);
     gl.uniform1f(this.u('uMirror'), p.mirror ? 1 : 0);

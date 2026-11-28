@@ -1,5 +1,12 @@
 /// <reference lib="webworker" />
 // Runs Depth Anything V2 off the main thread so rendering stays at 60 fps.
+//
+// Protocol: main sends one 'init', waits for 'ready', then sends at most one
+// 'frame' at a time (main.ts keeps a `busy` flag) and gets one 'depth' back.
+// The output is RELATIVE DISPARITY (bigger = nearer, roughly 2-3 for indoor
+// scenes), not metres: main.ts converts it with DepthCalibrator.
+// Output size equals input size (width x height must be multiples of 14,
+// the model's patch size).
 import { AutoModel, Tensor, env, type PreTrainedModel } from '@huggingface/transformers';
 
 export type WorkerIn =
@@ -25,6 +32,7 @@ let input: Float32Array;
 
 const post = (msg: WorkerOut, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
 
+/** Load the model from `${base}models/` and the ONNX runtime from `${base}ort/`. */
 async function init(base: string, w: number, h: number): Promise<void> {
   width = w;
   height = h;
@@ -53,6 +61,7 @@ async function init(base: string, w: number, h: number): Promise<void> {
   post({ type: 'ready', device });
 }
 
+/** Normalise the frame (ImageNet mean/std, NCHW float32) and run the model. */
 async function infer(bitmap: ImageBitmap): Promise<void> {
   if (!model) return;
   const t0 = performance.now();
