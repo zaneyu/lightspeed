@@ -80,6 +80,12 @@ suite('helpers', () => {
     expect(firstRetardedRoot(() => 0, 30, 0)).toBe(0);
   });
 
+  it('rejects a late depth jump that the photon has already passed, then finds the background', () => {
+    const framesPerMetre = 30 / 1.4;
+    const depth = (k: number) => k >= 60 && k <= 70 ? 0.5 : 4;
+    expect(firstRetardedRoot(depth, framesPerMetre, 179)).toBeCloseTo(4 * framesPerMetre, 8);
+  });
+
   it('includes the last partial step, keeps refinement inside the first bracket and bounds work', () => {
     expect(firstRetardedRoot(() => 1.75, 10, 17.5)).toBeCloseTo(17.5, 8);
     const discontinuous = (k: number) => k < 10 ? 4 : 0.2;

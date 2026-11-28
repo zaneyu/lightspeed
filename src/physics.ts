@@ -140,7 +140,9 @@ export function lightDelay(metres: number, speed: number): number {
   return Number.isFinite(speed) ? metres / speed : 0;
 }
 
-/** CPU mirror of the shader's bounded, most-recent retarded-time crossing. */
+export const RETARDED_THICKNESS_M = 0.3;
+
+/** CPU mirror of the bounded crossing search; null selects the legacy shader fallback. */
 export function firstRetardedRoot(depthAtK: (k: number) => number, framesPerMetre: number, maxK: number): number | null {
   if (framesPerMetre === 0) return 0;
   if (!Number.isFinite(framesPerMetre) || framesPerMetre < 0 || !Number.isFinite(maxK) || maxK < 0) return null;
@@ -151,13 +153,13 @@ export function firstRetardedRoot(depthAtK: (k: number) => number, framesPerMetr
   for (let tap = 1; tap <= 96; tap++) {
     const currentK = Math.min(tap * stepK, maxK);
     const currentG = depthAtK(currentK) * framesPerMetre - currentK;
-    if (currentG <= 0) {
+    if (previousG > 0 && currentG <= 0 && currentG >= -(RETARDED_THICKNESS_M * framesPerMetre + stepK)) {
       const interpolated = previousK + (currentK - previousK) * previousG / (previousG - currentG);
       return Math.max(previousK, Math.min(currentK, depthAtK(interpolated) * framesPerMetre));
     }
-    if (currentK >= maxK) break;
     previousK = currentK;
     previousG = currentG;
+    if (currentK >= maxK) break;
   }
   return null;
 }

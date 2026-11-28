@@ -10,7 +10,7 @@
 // - Depth is in metres (half floats). Radial velocity > 0 means receding.
 // - The colour maths here is mirrored in physics.ts (dopplerShift, spectralRgb)
 //   so it can be unit-tested. Change both together.
-import { REST_INVERSE } from './physics';
+import { REST_INVERSE, RETARDED_THICKNESS_M } from './physics';
 
 export interface RenderParams {
   invSpeed: number; // 1 / c in s/m; 0 = real light
@@ -211,20 +211,26 @@ void main() {
     for (int tap = 1; tap <= 96; tap++) {
       float currentK = min(float(tap) * stepK, gMaxK);
       float currentG = depthAt(uv, currentK) * framesPerMetre - currentK;
-      if (currentG <= 0.0) {
+      // Reject a late jump to an object the photon has already passed. Share
+      // the 0.3 m slab tolerance with the CPU reference, plus one march step.
+      if (previousG > 0.0 && currentG <= 0.0 && currentG >= -(${RETARDED_THICKNESS_M.toFixed(1)} * framesPerMetre + stepK)) {
         float interpolated = previousK + (currentK - previousK) * previousG / (previousG - currentG);
         k = clamp(depthAt(uv, interpolated) * framesPerMetre, previousK, currentK);
         wanted = k;
         found = true;
         break;
       }
-      if (currentK >= gMaxK) break;
       previousK = currentK;
       previousG = currentG;
+      if (currentK >= gMaxK) break;
     }
     if (!found) {
-      // The visible light is older than the buffer: keep the existing fade.
-      z = depthAt(uv, gMaxK);
+      // Preserve the old three-iteration result, including wanted and its
+      // horizon fade, if the bounded march finds no plausible crossing.
+      for (int i = 0; i < 3; i++) {
+        k = min(z * framesPerMetre, gMaxK);
+        z = depthAt(uv, k);
+      }
       wanted = z * framesPerMetre;
       k = min(wanted, gMaxK);
     } else z = depthAt(uv, k);
