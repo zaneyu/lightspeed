@@ -215,9 +215,9 @@ function noteInput(): void {
 window.addEventListener('pointerdown', (event) => {
   noteInput();
   if (tour.running) {
-    const keepFlight = event.target instanceof Element && Boolean(event.target.closest('[data-toggle="fly"]'));
-    tour.stop(!keepFlight);
-    if (keepFlight) flight.takeOver(performance.now());
+    const keepView = event.target instanceof Element && Boolean(event.target.closest('[data-toggle="fly"], [data-toggle="ghost"]'));
+    tour.stop(!keepView);
+    if (keepView && flight.enabled) flight.takeOver(performance.now());
   }
 }, { capture: true });
 setInterval(() => {
@@ -255,9 +255,9 @@ window.addEventListener('keydown', (e) => {
   noteInput();
   if (e.key.toLowerCase() === 'g') return toggleTour();
   if (tour.running) {
-    const keepFlight = flight.enabled && ['v', 'i', 'j', 'k', 'l'].includes(e.key.toLowerCase());
-    tour.stop(!keepFlight);
-    if (keepFlight) flight.takeOver(performance.now());
+    const keepView = e.key.toLowerCase() === 'n' || flight.enabled && ['v', 'i', 'j', 'k', 'l'].includes(e.key.toLowerCase());
+    tour.stop(!keepView);
+    if (keepView && flight.enabled) flight.takeOver(performance.now());
     if (e.key === 'Escape') return;
   }
   const typingInRange = (e.target as HTMLElement).tagName === 'INPUT';
