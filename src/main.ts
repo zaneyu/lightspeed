@@ -30,6 +30,7 @@ import { FaceFinder } from './face';
 import { Tour, type Source } from './tour';
 import { localClipUrl, VideoClock } from './video-source';
 import { ContextRecovery, DepthRecovery, reconnect } from './recovery';
+import { DepthWarmup } from './depth-warmup';
 
 // History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
 const BUFFER_SECONDS = 6;
@@ -88,6 +89,7 @@ const state = {
 };
 
 let renderer: Renderer | null = null;
+const depthWarmup = new DepthWarmup();
 let graphicsStatus = '';
 let cameraLost = false;
 let sourceStatus = '';
@@ -346,7 +348,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
   const playing = clipName ? `Playing ${clipName} on a loop` : '';
   const clock = new VideoClock();
   let inferenceEpoch = 0;
-  let refillDepthHistory = false;
+  depthWarmup.reset();
 
   const aspect = video.videoHeight / video.videoWidth;
   const depthWidth = 392; // a multiple of Depth Anything's 14-pixel patches
@@ -398,9 +400,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
       } else if (msg.type === 'depth') {
         busy = false;
         if (inferenceEpoch !== clock.epoch) return;
-        // Do not compare the first fresh post-loop depth map against placeholder
-        // flat-depth frames captured while its inference was still pending.
-        if (refillDepthHistory) { graphics.current?.reset(); refillDepthHistory = false; }
+        const firstDepth = !haveDepth;
         // Cancel the model's whole-frame flicker against the previous (aligned) map.
         if (haveDepth) alignAffine(msg.data, steadyDisparity, msg.data);
         steadyDisparity.set(msg.data);
@@ -418,6 +418,8 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
         } else depthMetres.set(scratch);
         haveDepth = true;
         toHalfArray(depthMetres, depthHalf);
+        if (firstDepth) graphics.current?.fillDepth(depthHalf);
+        depthWarmup.note(now);
         state.farMetres = quantile(depthMetres, 0.95) * state.scale;
         if (lastDepthAt) state.depthFps += (1000 / (now - lastDepthAt) - state.depthFps) * 0.2;
         lastDepthAt = now;
@@ -447,7 +449,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
     state.depthNoise = state.depthFps = 0;
     state.faceMetres = NaN;
     state.flashAt = -Infinity;
-    refillDepthHistory = true;
+    depthWarmup.reset();
   }
 
   // Auto-scale: the depth model's metres are only relative. A face whose eyes are
@@ -573,7 +575,8 @@ function loop(now: number): void {
       depthScale: state.scale,
       velocitySeconds: state.source === 'camera' ? VELOCITY_SECONDS : 0.2,
       // The test room's depth is exact; the camera's is noisy, so ignore speeds under ~2x the noise.
-      deadZone: state.source === 'camera' ? Math.min(0.6, Math.max(0.12, 2 * state.depthNoise)) : 0.12,
+      deadZone: state.source === 'camera'
+        ? depthWarmup.deadZone(now, Math.min(0.6, Math.max(0.12, 2 * state.depthNoise))) : 0.12,
     });
     if (now - lastStats > 400) {
       lastStats = now;

@@ -304,6 +304,7 @@ export class Renderer {
   private fbo: WebGLFramebuffer;
   private uniforms = new Map<string, WebGLUniformLocation | null>();
   private head = -1; // layer of the newest frame
+  private pendingDepth: Uint16Array | null = null;
   count = 0; // filled layers; grows to spec.layers then stays
 
   /** True when depth is stored upsampled to the colour resolution (needs R16F render targets). */
@@ -362,6 +363,16 @@ export class Renderer {
   reset(): void {
     this.head = -1;
     this.count = 0;
+    this.pendingDepth = null;
+  }
+
+  /** Seed all depth history with one real map, preserving the colour history. */
+  fillDepth(depthHalf: Uint16Array): void {
+    if (depthHalf.length !== this.spec.depthWidth * this.spec.depthHeight) throw new Error('Wrong depth map size.');
+    // A restored renderer may not have a colour guide yet. Fill immediately
+    // after its first colour upload rather than sample an incomplete texture.
+    if (this.count === 0) { this.pendingDepth = depthHalf.slice(); return; }
+    this.storeDepth(depthHalf, 0, this.spec.layers);
   }
 
   /** Store the newest frame and the depth map (metres, half floats, top row first) that goes with it. */
@@ -385,9 +396,23 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
+    if (this.pendingDepth) {
+      this.storeDepth(this.pendingDepth, 0, layers);
+      this.pendingDepth = null;
+    }
+    this.storeDepth(depthHalf, this.head, 1);
+  }
+
+  private storeDepth(depthHalf: Uint16Array, firstLayer: number, count: number): void {
+    const gl = this.gl;
+    const { frameWidth, frameHeight, depthWidth, depthHeight } = this.spec;
     if (!this.upsampled) {
+      gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.depths);
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, this.head, depthWidth, depthHeight, 1, gl.RED, gl.HALF_FLOAT, depthHalf);
+      for (let layer = firstLayer; layer < firstLayer + count; layer++) {
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, depthWidth, depthHeight, 1, gl.RED, gl.HALF_FLOAT, depthHalf);
+      }
+      gl.activeTexture(gl.TEXTURE0);
       return;
     }
     // Upload the model's depth, then upsample it into this layer, guided by the colour frame still bound in this.src.
@@ -397,12 +422,14 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.src);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.depths, 0, this.head);
     gl.viewport(0, 0, frameWidth, frameHeight);
     gl.useProgram(this.upsampleProg);
     gl.uniform1i(gl.getUniformLocation(this.upsampleProg!, 'uGuide'), 0);
     gl.uniform1i(gl.getUniformLocation(this.upsampleProg!, 'uLow'), 1);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    for (let layer = firstLayer; layer < firstLayer + count; layer++) {
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.depths, 0, layer);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
