@@ -1,0 +1,328 @@
+// WebGL2 renderer: a ring buffer of recent video frames (and the depth map
+// that went with each), and a shader that shows every pixel as it was when its
+// light left the scene.
+import { REST_INVERSE } from './physics';
+
+export interface RenderParams {
+  invSpeed: number; // 1 / c in s/m; 0 = real light
+  frameDt: number; // seconds between buffered frames
+  mode: 0 | 1 | 2; // 0 scene, 1 time map, 2 depth map
+  doppler: boolean;
+  beaming: number;
+  split: boolean;
+  mirror: boolean;
+  timeMapSeconds: number; // delay shown as the top of the time-map colour scale
+}
+
+const VERT = `#version 300 es
+out vec2 vUv;
+void main() {
+  vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+  vUv = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
+}`;
+
+const BLIT = `#version 300 es
+precision highp float;
+uniform sampler2D uSrc;
+in vec2 vUv;
+out vec4 outColor;
+void main() { outColor = texture(uSrc, vUv); }`;
+
+const MAIN = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2DArray;
+
+uniform sampler2DArray uFrames;
+uniform sampler2DArray uDepths;
+uniform int uHead;
+uniform int uCount;
+uniform int uLayers;
+uniform float uDt;
+uniform float uInvC;
+uniform int uMode;
+uniform float uDoppler;
+uniform float uBeaming;
+uniform mat3 uRestInv;
+uniform float uVelFrames;
+uniform vec2 uScale;
+uniform float uMirror;
+uniform float uSplit;
+uniform float uTimeMapSeconds;
+uniform vec2 uDepthTexel;
+
+in vec2 vUv;
+out vec4 outColor;
+
+float gMaxK;
+
+float layerOf(float k) {
+  int i = uHead - int(k + 0.5);
+  if (i < 0) i += uLayers;
+  return float(i);
+}
+
+// Depth rows are uploaded top-first; frames were flipped on upload.
+float depthAt(vec2 uv, float k) {
+  return texture(uDepths, vec3(uv.x, 1.0 - uv.y, layerOf(k))).r;
+}
+
+float velAt(vec2 uv, float k) {
+  float span = min(uVelFrames, gMaxK - k);
+  if (span < 1.0) return 0.0;
+  float now = depthAt(uv, k);
+  float before = depthAt(uv, k + span);
+  return (now - before) / (span * uDt); // + = moving away
+}
+
+// Silhouettes of things moving sideways give wild depth changes that aren't
+// motion towards or away from us. There only a minority of nearby samples
+// jump, while inside a genuinely approaching object they all agree, so take
+// the median of five.
+float radialVelocity(vec2 uv, float k) {
+  vec2 o = uDepthTexel * 3.0;
+  float v[5] = float[5](
+    velAt(uv, k),
+    velAt(uv + vec2(o.x, 0.0), k), velAt(uv - vec2(o.x, 0.0), k),
+    velAt(uv + vec2(0.0, o.y), k), velAt(uv - vec2(0.0, o.y), k));
+  for (int i = 0; i < 4; i++)
+    for (int j = 0; j < 4 - i; j++)
+      if (v[j] > v[j + 1]) { float t = v[j]; v[j] = v[j + 1]; v[j + 1] = t; }
+  float m = v[2];
+  return sign(m) * max(abs(m) - 0.12, 0.0); // ignore depth-model jitter
+}
+
+float lobe(float x, float mu, float s1, float s2) {
+  float t = (x - mu) / (x < mu ? s1 : s2);
+  return exp(-0.5 * t * t);
+}
+
+// Shifted wavelengths are folded smoothly into the visible band (415-685 nm)
+// so extreme shifts read as deep violet or deep red instead of going black.
+vec3 spectral(float lambda) {
+  float l = 550.0 + 135.0 * tanh((lambda - 550.0) / 135.0);
+  vec3 xyz = vec3(
+    1.056 * lobe(l, 599.8, 37.9, 31.0) + 0.362 * lobe(l, 442.0, 16.0, 26.7) - 0.065 * lobe(l, 501.1, 20.4, 26.2),
+    0.821 * lobe(l, 568.8, 46.9, 40.5) + 0.286 * lobe(l, 530.9, 16.3, 31.1),
+    1.217 * lobe(l, 437.0, 11.8, 36.0) + 0.681 * lobe(l, 459.0, 26.0, 13.8));
+  mat3 toRgb = mat3(3.2406, -0.9689, 0.0557, -1.5372, 1.8758, -0.2040, -0.4986, 0.0415, 1.0570);
+  return toRgb * xyz;
+}
+
+vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+
+vec3 turbo(float x) {
+  const vec4 kr = vec4(0.13572138, 4.61539260, -42.66032258, 132.13108234);
+  const vec4 kg = vec4(0.09140261, 2.19418839, 4.84296658, -14.18503333);
+  const vec4 kb = vec4(0.10667330, 12.64194608, -60.58204836, 110.36276771);
+  const vec2 kr2 = vec2(-152.94239396, 59.28637943);
+  const vec2 kg2 = vec2(4.27729857, 2.82956604);
+  const vec2 kb2 = vec2(-89.90310912, 27.34824973);
+  x = clamp(x, 0.0, 1.0);
+  vec4 v4 = vec4(1.0, x, x * x, x * x * x);
+  vec2 v2 = v4.zw * v4.z;
+  return vec3(dot(v4, kr) + dot(v2, kr2), dot(v4, kg) + dot(v2, kg2), dot(v4, kb) + dot(v2, kb2));
+}
+
+void main() {
+  vec2 uv = (vUv - 0.5) * uScale + 0.5;
+  if (uMirror > 0.5) uv.x = 1.0 - uv.x;
+  bool realSide = uSplit > 0.5 && vUv.x < 0.5;
+  float invC = realSide ? 0.0 : uInvC;
+
+  gMaxK = float(max(uCount - 1, 0));
+  float framesPerMetre = invC / uDt;
+
+  // The light reaching us now left the object when it was at distance z,
+  // which depends on where it was then: iterate to the fixed point.
+  float z = depthAt(uv, 0.0);
+  float k = 0.0;
+  for (int i = 0; i < 3; i++) {
+    k = min(z * framesPerMetre, gMaxK);
+    z = depthAt(uv, k);
+  }
+  float wanted = z * framesPerMetre;
+  k = min(wanted, gMaxK);
+
+  float k0 = floor(k);
+  vec3 c0 = texture(uFrames, vec3(uv, layerOf(k0))).rgb;
+  vec3 c1 = texture(uFrames, vec3(uv, layerOf(min(k0 + 1.0, gMaxK)))).rgb;
+  vec3 lin = toLinear(mix(c0, c1, k - k0));
+
+  if (uDoppler > 0.5 && invC > 0.0) {
+    float beta = clamp(radialVelocity(uv, k) * invC, -0.95, 0.95);
+    float s = sqrt((1.0 + beta) / (1.0 - beta));
+    vec3 weights = uRestInv * lin;
+    mat3 shifted = mat3(spectral(600.0 * s), spectral(545.0 * s), spectral(450.0 * s));
+    vec3 moved = max(shifted * weights, 0.0);
+    // Keep the original brightness (the fold above changes it), then apply beaming.
+    const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
+    float keep = min(dot(lin, Y) / max(dot(moved, Y), 1e-4), 4.0);
+    lin = moved * keep * pow(1.0 / s, uBeaming);
+  }
+
+  // Light older than our recording hasn't been captured: show it faded.
+  if (wanted > gMaxK + 0.5) {
+    float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+    lin = mix(vec3(luma), lin, 0.3) * 0.45;
+  }
+
+  float peak = max(lin.r, max(lin.g, lin.b));
+  if (peak > 1.0) lin *= (1.0 + log(peak)) / peak; // soft clip for beamed highlights
+
+  vec3 col = toSrgb(clamp(lin, 0.0, 1.0));
+  if (uMode == 1) {
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(turbo(k * uDt / max(uTimeMapSeconds, 0.01)), vec3(luma), 0.3);
+  } else if (uMode == 2) {
+    col = turbo(1.0 - clamp((z - 0.3) / 7.0, 0.0, 1.0));
+  }
+
+  if (uSplit > 0.5 && abs(vUv.x - 0.5) < 0.0012) col = vec3(1.0);
+  outColor = vec4(col, 1.0);
+}`;
+
+function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
+  const sh = gl.createShader(type)!;
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(`shader: ${gl.getShaderInfoLog(sh)}`);
+  return sh;
+}
+
+function program(gl: WebGL2RenderingContext, frag: string): WebGLProgram {
+  const p = gl.createProgram()!;
+  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, VERT));
+  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, frag));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`link: ${gl.getProgramInfoLog(p)}`);
+  return p;
+}
+
+export interface BufferSpec {
+  frameWidth: number;
+  frameHeight: number;
+  depthWidth: number;
+  depthHeight: number;
+  layers: number;
+}
+
+export class Renderer {
+  readonly gl: WebGL2RenderingContext;
+  private blitProg: WebGLProgram;
+  private mainProg: WebGLProgram;
+  private src: WebGLTexture;
+  private frames: WebGLTexture;
+  private depths: WebGLTexture;
+  private fbo: WebGLFramebuffer;
+  private uniforms = new Map<string, WebGLUniformLocation | null>();
+  private head = -1;
+  count = 0;
+
+  constructor(private canvas: HTMLCanvasElement, readonly spec: BufferSpec) {
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
+    if (!gl) throw new Error('This browser has no WebGL2.');
+    this.gl = gl;
+    gl.getExtension('EXT_color_buffer_float');
+    this.blitProg = program(gl, BLIT);
+    this.mainProg = program(gl, MAIN);
+    gl.bindVertexArray(gl.createVertexArray());
+
+    this.src = this.makeTexture(gl.TEXTURE_2D);
+    this.frames = this.makeTexture(gl.TEXTURE_2D_ARRAY);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, spec.frameWidth, spec.frameHeight, spec.layers);
+    this.depths = this.makeTexture(gl.TEXTURE_2D_ARRAY);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.R16F, spec.depthWidth, spec.depthHeight, spec.layers);
+    this.fbo = gl.createFramebuffer()!;
+  }
+
+  private makeTexture(target: number): WebGLTexture {
+    const gl = this.gl;
+    const t = gl.createTexture()!;
+    gl.bindTexture(target, t);
+    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+
+  /** Seconds of history the buffer holds at `frameDt` per frame. */
+  bufferSeconds(frameDt: number): number {
+    return Math.max(0, this.count - 1) * frameDt;
+  }
+
+  /** Store the newest frame and the depth map (metres, half floats, top row first) that goes with it. */
+  pushFrame(source: TexImageSource, depthHalf: Uint16Array): void {
+    const gl = this.gl;
+    const { frameWidth, frameHeight, depthWidth, depthHeight, layers } = this.spec;
+    this.head = (this.head + 1) % layers;
+    this.count = Math.min(this.count + 1, layers);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.src);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.frames, 0, this.head);
+    gl.viewport(0, 0, frameWidth, frameHeight);
+    gl.useProgram(this.blitProg);
+    gl.uniform1i(gl.getUniformLocation(this.blitProg, 'uSrc'), 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.depths);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, this.head, depthWidth, depthHeight, 1, gl.RED, gl.HALF_FLOAT, depthHalf);
+  }
+
+  private u(name: string): WebGLUniformLocation | null {
+    if (!this.uniforms.has(name)) this.uniforms.set(name, this.gl.getUniformLocation(this.mainProg, name));
+    return this.uniforms.get(name)!;
+  }
+
+  render(p: RenderParams): void {
+    const gl = this.gl;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(this.canvas.clientWidth * dpr);
+    const h = Math.round(this.canvas.clientHeight * dpr);
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+    if (this.count === 0) return;
+
+    // Cover the screen, cropping the video rather than letterboxing it.
+    const screenAspect = w / h;
+    const imageAspect = this.spec.frameWidth / this.spec.frameHeight;
+    const scale = screenAspect > imageAspect ? [1, imageAspect / screenAspect] : [screenAspect / imageAspect, 1];
+
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(this.mainProg);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.frames);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.depths);
+    gl.uniform1i(this.u('uFrames'), 0);
+    gl.uniform1i(this.u('uDepths'), 1);
+    gl.uniform1i(this.u('uHead'), this.head);
+    gl.uniform1i(this.u('uCount'), this.count);
+    gl.uniform1i(this.u('uLayers'), this.spec.layers);
+    gl.uniform1f(this.u('uDt'), p.frameDt);
+    gl.uniform1f(this.u('uInvC'), p.invSpeed);
+    gl.uniform1i(this.u('uMode'), p.mode);
+    gl.uniform1f(this.u('uDoppler'), p.doppler ? 1 : 0);
+    gl.uniform1f(this.u('uBeaming'), p.beaming);
+    gl.uniformMatrix3fv(this.u('uRestInv'), false, REST_INVERSE);
+    gl.uniform1f(this.u('uVelFrames'), Math.max(2, Math.round(0.2 / p.frameDt)));
+    gl.uniform2f(this.u('uScale'), scale[0], scale[1]);
+    gl.uniform1f(this.u('uMirror'), p.mirror ? 1 : 0);
+    gl.uniform1f(this.u('uSplit'), p.split ? 1 : 0);
+    gl.uniform1f(this.u('uTimeMapSeconds'), p.timeMapSeconds);
+    gl.uniform2f(this.u('uDepthTexel'), 1 / this.spec.depthWidth, 1 / this.spec.depthHeight);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+}

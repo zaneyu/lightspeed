@@ -1,0 +1,26 @@
+{
+  "name": "lightspeed",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5176",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview --port 4176",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run test && npm run build",
+    "assets": "node scripts/fetch-assets.mjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3",
+    "vite": "8.4.0",
+    "vitest": "4.1.12"
+  }
+}

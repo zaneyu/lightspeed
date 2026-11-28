@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <title>Lightspeed</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g'%3E%3Cstop offset='0' stop-color='%23ff453a'/%3E%3Cstop offset='.5' stop-color='%23ffd60a'/%3E%3Cstop offset='1' stop-color='%235e8bff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='7' fill='%23000'/%3E%3Cpath d='M4 22 L28 10' stroke='url(%23g)' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <canvas id="view" aria-label="Live view of the room with light slowed down"></canvas>
+
+    <main id="start" class="start">
+      <h1 class="start-title">Lightspeed</h1>
+      <p class="start-lede">The room as you'd see it if light crawled at walking pace. Far things are seconds in the past, and anything coming towards you turns blue.</p>
+      <div class="start-actions">
+        <button id="use-camera" class="btn btn-primary" type="button">Use the camera</button>
+        <button id="use-scene" class="btn" type="button">Use the test room</button>
+      </div>
+      <p class="start-note">Everything runs on this laptop. No video leaves it.</p>
+      <p id="start-error" class="start-error" role="alert"></p>
+    </main>
+
+    <div id="hud" class="hud" hidden>
+      <div class="scrim" aria-hidden="true"></div>
+
+      <section class="readout" aria-live="off">
+        <p class="speed"><span id="speed" class="speed-value">3.0</span><span id="unit" class="speed-unit">m/s</span></p>
+        <p id="caption" class="caption"></p>
+      </section>
+
+      <section class="dial" aria-label="Speed of light">
+        <input id="dial" class="dial-input" type="range" min="0" max="1" step="0.001" aria-label="Speed of light" />
+        <div id="presets" class="presets"></div>
+      </section>
+
+      <section class="toggles" aria-label="View options">
+        <button class="toggle" type="button" data-toggle="doppler" aria-pressed="true"><span class="led" aria-hidden="true"></span>Doppler colour<kbd>D</kbd></button>
+        <button class="toggle" type="button" data-toggle="split" aria-pressed="false"><span class="led" aria-hidden="true"></span>Compare with real light<kbd>S</kbd></button>
+        <button class="toggle" type="button" data-toggle="timemap" aria-pressed="false"><span class="led" aria-hidden="true"></span>Show how old each pixel is<kbd>T</kbd></button>
+        <button class="toggle" type="button" data-toggle="depth" aria-pressed="false"><span class="led" aria-hidden="true"></span>Show depth<kbd>Z</kbd></button>
+        <button class="toggle" type="button" data-toggle="mirror" aria-pressed="true"><span class="led" aria-hidden="true"></span>Mirror<kbd>M</kbd></button>
+        <button class="toggle" type="button" data-action="calibrate" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>Calibrate depth<kbd>C</kbd></button>
+        <button class="toggle" type="button" data-action="fullscreen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>Full screen<kbd>F</kbd></button>
+        <button class="toggle" type="button" data-action="hide"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z" /><circle cx="12" cy="12" r="2.5" /></svg>Hide controls<kbd>H</kbd></button>
+      </section>
+
+      <section id="calibrate" class="calibrate" aria-label="Depth calibration" hidden>
+        <label>Nearest thing <output id="near-out"></output><input id="near" type="range" min="0.2" max="2" step="0.05" value="0.5" /></label>
+        <label>Back of the room <output id="far-out"></output><input id="far" type="range" min="2" max="20" step="0.5" value="6" /></label>
+      </section>
+
+      <p id="stats" class="stats"></p>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
