@@ -80,6 +80,17 @@ Camera depth pipeline (main.ts): worker disparity → `alignAffine` to the previ
 - **Depth calibration sliders** (`C`) still set the near/far shape, and only the overall scale is automatic.
 - **Not modelled:** aberration, the transverse Doppler effect, camera motion. These are listed in the README as honest limits; keep them there if you add any.
 
+## Roles and handoffs
+
+- **Codex implements.** All code changes come from the teammate's Codex, as PRs. Claude sessions write no code, only docs.
+- **Open `codex` issues come first.** Each one follows `.github/ISSUE_TEMPLATE/codex-handoff.md`: From, Priority (P1 demo-critical / P2 / P3), Goal, Context, Spec, Done when, Out of scope. Take P1 issues before P2, and don't start on work that has no issue.
+- **Every PR is reviewed** by the "Lightspeed improvements" Claude session. It tags its findings BLOCKER, HIGH, MEDIUM or LOW. Fix every BLOCKER and HIGH before merging.
+- **Checks before asking for review:**
+  - `npm run typecheck`, `npm test` and `npm run build` all pass.
+  - For any shader or UI change, add a screenshot of `?source=scene`.
+  - Say plainly which steps need a real webcam or the demo laptop and weren't run.
+- **Submissions close Sun 29 Nov 14:30.** After that, demo-critical fixes only.
+
 ## Rules for changes
 
 - Keep `npm test` and `npm run typecheck` green. Add a test in `physics.test.ts` for any new pure maths.
