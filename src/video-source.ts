@@ -2,6 +2,7 @@
 export class VideoClock {
   epoch = 0;
   private previous = -1;
+  reset(): void { this.epoch++; this.previous = -1; }
   observe(time: number): { wrapped: boolean; dt: number | null } {
     const dt = this.previous < 0 ? null : time - this.previous;
     const wrapped = dt !== null && dt < 0;

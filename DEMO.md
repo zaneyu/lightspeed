@@ -5,7 +5,8 @@ The laptop sits on the table, facing the judges, about 1–2 m away. If nobody t
 ## Before judging
 
 - [ ] Record a 60–90 s clip in good light (QuickTime → New Movie Recording, 720p), and put it in `public/clips/` as a fallback. Open it with `?video=clips/demo.mp4`; `M` still toggles mirror.
-- [ ] Run `npm run dev` and open `http://localhost:5176/?source=camera` in Chrome. Use full screen (`F`), and turn the Wi-Fi off to prove it runs offline.
+- [ ] Run `npm run demo` (builds and serves `dist/` on port 4176), then open `http://localhost:4176/?source=camera` in Chrome. It does not open a browser automatically. Use full screen (`F`), and turn the Wi-Fi off to prove it runs offline.
+- [ ] Keep the laptop plugged in. Re-check depth fps after 30 minutes to catch thermal throttling.
 - [ ] Check the stats at the bottom right:
   - Depth should be ≥ 9 fps on WebGPU.
   - Depth noise should be ≤ 0.2 m/s. If it is higher, the room is too dark: add light.

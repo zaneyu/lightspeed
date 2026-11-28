@@ -25,10 +25,11 @@ import {
 } from './physics';
 import { Renderer, type RenderParams } from './renderer';
 import type { SceneIn, SceneOut } from './synthetic.worker';
-import type { WorkerIn, WorkerOut } from './depth.worker';
+import type { WorkerOut } from './depth.worker';
 import { FaceFinder } from './face';
 import { Tour, type Source } from './tour';
 import { localClipUrl, VideoClock } from './video-source';
+import { ContextRecovery, DepthRecovery, reconnect } from './recovery';
 
 // History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
 const BUFFER_SECONDS = 6;
@@ -87,6 +88,14 @@ const state = {
 };
 
 let renderer: Renderer | null = null;
+let graphicsStatus = '';
+let cameraLost = false;
+let sourceStatus = '';
+function showStatus(message = sourceStatus): void {
+  sourceStatus = message;
+  statusEl.textContent = graphicsStatus || (cameraLost
+    ? 'Camera lost, reconnecting… (close other apps using the camera)' : sourceStatus);
+}
 
 // ---------- Controls ----------
 
@@ -272,6 +281,13 @@ function makeRenderer(spec: ConstructorParameters<typeof Renderer>[1]): Renderer
   return new Renderer(view, spec, params.get('upsample') !== '0');
 }
 
+function recoveringRenderer(spec: ConstructorParameters<typeof Renderer>[1], restored?: (r: Renderer) => void): ContextRecovery<Renderer> {
+  return new ContextRecovery(view, () => makeRenderer(spec), r => {
+    renderer = r;
+    if (r) restored?.(r);
+  }, message => { graphicsStatus = message; showStatus(); });
+}
+
 /**
  * Depth noise: how fast depth appears to change in the typical pixel. Most of a
  * table scene is still, so the median apparent speed is the model's jitter. The
@@ -296,6 +312,10 @@ function noteDepthNoise(prev: Float32Array, next: Float32Array, dt: number, perP
 
 /** Camera source: sets up the Renderer, the depth worker and a per-video-frame callback. */
 async function startCamera(): Promise<void> {
+  await runVideo(await cameraVideo());
+}
+
+async function cameraVideo(): Promise<HTMLVideoElement> {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
     audio: false,
@@ -304,8 +324,9 @@ async function startCamera(): Promise<void> {
   video.muted = true;
   video.playsInline = true;
   video.srcObject = stream;
-  await video.play();
-  await runVideo(video);
+  try { await video.play(); }
+  catch (error) { stream.getTracks().forEach(track => track.stop()); throw error; }
+  return video;
 }
 
 /** File playback shares the exact camera depth/rendering pipeline. */
@@ -330,14 +351,13 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
   const aspect = video.videoHeight / video.videoWidth;
   const depthWidth = 392; // a multiple of Depth Anything's 14-pixel patches
   const depthHeight = Math.max(14, Math.round((depthWidth * aspect) / 14) * 14);
-  const r = makeRenderer({
+  const spec = {
     frameWidth: 640,
     frameHeight: Math.round((640 * aspect) / 2) * 2,
     depthWidth,
     depthHeight,
     layers: LAYERS,
-  });
-  renderer = r;
+  };
 
   const depthMetres = new Float32Array(depthWidth * depthHeight).fill(state.near);
   const scratch = new Float32Array(depthWidth * depthHeight);
@@ -346,6 +366,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
   const steadyDisparity = new Float32Array(depthWidth * depthHeight);
   const noiseMap = new Float32Array(depthWidth * depthHeight);
   const noiseHalf = new Uint16Array(depthWidth * depthHeight);
+  const graphics = recoveringRenderer(spec, r => r.setNoise(noiseHalf));
   let haveDepth = false;
   let lastDisparity: Float32Array | null = null;
   let finder: FaceFinder | null = null;
@@ -359,53 +380,75 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
     });
   // Backpressure: only one inference in flight. Starts true until the model is ready.
   let busy = true;
+  let captureTicket = 0;
   let lastDepthAt = 0;
 
-  const worker = new Worker(new URL('./depth.worker.ts', import.meta.url), { type: 'module' });
   const base = new URL(import.meta.env.BASE_URL, location.href).href;
-  worker.postMessage({ type: 'init', base, width: depthWidth, height: depthHeight } satisfies WorkerIn);
-  statusEl.textContent = `${playing ? playing + '. ' : ''}Loading the depth model…`;
-
-  worker.onmessage = (e: MessageEvent<WorkerOut>) => {
-    const msg = e.data;
-    if (msg.type === 'progress') {
-      statusEl.textContent = `${playing ? playing + '. ' : ''}Loading the depth model: ${Math.round(msg.fraction * 100)}%`;
-    } else if (msg.type === 'ready') {
-      state.device = msg.device === 'webgpu' ? 'WebGPU' : 'CPU (WebAssembly)';
-      statusEl.textContent = playing;
-      busy = false;
-    } else if (msg.type === 'error') {
-      statusEl.textContent = `Depth model failed: ${msg.message}. Showing the ${clipName ? 'video' : 'camera'} with flat depth; try the test room instead.`;
+  showStatus(`${playing ? playing + '. ' : ''}Loading the depth model…`);
+  const worker = new DepthRecovery(
+    () => new Worker(new URL('./depth.worker.ts', import.meta.url), { type: 'module' }),
+    { type: 'init', base, width: depthWidth, height: depthHeight },
+    (msg: WorkerOut) => {
+      if (msg.type === 'progress') {
+        showStatus(`${playing ? playing + '. ' : ''}Loading the depth model: ${Math.round(msg.fraction * 100)}%`);
+      } else if (msg.type === 'ready') {
+        state.device = msg.device === 'webgpu' ? 'WebGPU' : 'CPU (WebAssembly)';
+        showStatus(playing);
+        busy = false;
+      } else if (msg.type === 'depth') {
+        busy = false;
+        if (inferenceEpoch !== clock.epoch) return;
+        // Do not compare the first fresh post-loop depth map against placeholder
+        // flat-depth frames captured while its inference was still pending.
+        if (refillDepthHistory) { graphics.current?.reset(); refillDepthHistory = false; }
+        // Cancel the model's whole-frame flicker against the previous (aligned) map.
+        if (haveDepth) alignAffine(msg.data, steadyDisparity, msg.data);
+        steadyDisparity.set(msg.data);
+        lastDisparity = msg.data;
+        // Stored at scale 1; the face scale is applied in the shader (see RenderParams.depthScale).
+        calibrator.toMetres(msg.data, scratch, state.near, state.far);
+        const now = performance.now();
+        if (haveDepth) {
+          if (lastDepthAt) {
+            noteDepthNoise(depthMetres, scratch, (now - lastDepthAt) / 1000, noiseMap);
+            toHalfArray(noiseMap, noiseHalf);
+            graphics.current?.setNoise(noiseHalf);
+          }
+          smoothInto(depthMetres, scratch, DEPTH_SMOOTHING);
+        } else depthMetres.set(scratch);
+        haveDepth = true;
+        toHalfArray(depthMetres, depthHalf);
+        state.farMetres = quantile(depthMetres, 0.95) * state.scale;
+        if (lastDepthAt) state.depthFps += (1000 / (now - lastDepthAt) - state.depthFps) * 0.2;
+        lastDepthAt = now;
+        busy = false;
+      }
+    }, (reason, retrying) => {
+      captureTicket++;
       busy = true;
-    } else if (msg.type === 'depth') {
-      busy = false;
-      if (inferenceEpoch !== clock.epoch) return;
-      // Do not compare the first fresh post-loop depth map against placeholder
-      // flat-depth frames captured while its inference was still pending.
-      if (refillDepthHistory) { r.reset(); refillDepthHistory = false; }
-      // Cancel the model's whole-frame flicker against the previous (aligned) map.
-      if (haveDepth) alignAffine(msg.data, steadyDisparity, msg.data);
-      steadyDisparity.set(msg.data);
-      lastDisparity = msg.data;
-      // Stored at scale 1; the face scale is applied in the shader (see RenderParams.depthScale).
-      calibrator.toMetres(msg.data, scratch, state.near, state.far);
-      const now = performance.now();
-      if (haveDepth) {
-        if (lastDepthAt) {
-          noteDepthNoise(depthMetres, scratch, (now - lastDepthAt) / 1000, noiseMap);
-          toHalfArray(noiseMap, noiseHalf);
-          r.setNoise(noiseHalf);
-        }
-        smoothInto(depthMetres, scratch, DEPTH_SMOOTHING);
-      } else depthMetres.set(scratch);
-      haveDepth = true;
-      toHalfArray(depthMetres, depthHalf);
-      state.farMetres = quantile(depthMetres, 0.95) * state.scale;
-      if (lastDepthAt) state.depthFps += (1000 / (now - lastDepthAt) - state.depthFps) * 0.2;
-      lastDepthAt = now;
-      busy = false;
-    }
-  };
+      lastDepthAt = 0;
+      state.depthFps = 0;
+      showStatus(retrying ? 'Depth model restarting…'
+        : `Depth model failed: ${reason}. Keeping the last depth; reload or use the test room.`);
+    });
+
+  function resetVideoHistory(): void {
+    graphics.current?.reset();
+    haveDepth = false;
+    lastDisparity = null;
+    lastDepthAt = lastFaceAt = 0;
+    calibrator = new DepthCalibrator(0.05);
+    steadyDisparity.fill(0);
+    depthMetres.fill(state.near);
+    depthHalf.fill(toHalf(state.near));
+    noiseMap.fill(0);
+    noiseHalf.fill(0);
+    graphics.current?.setNoise(noiseHalf);
+    state.depthNoise = state.depthFps = 0;
+    state.faceMetres = NaN;
+    state.flashAt = -Infinity;
+    refillDepthHistory = true;
+  }
 
   // Auto-scale: the depth model's metres are only relative. A face whose eyes are
   // N pixels apart is a known distance away, so stretch the whole map until the
@@ -426,50 +469,63 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
   const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
     // _now is the frame's presentation time in ms; it also timestamps face detection.
     const { wrapped, dt } = clock.observe(meta.mediaTime);
-    if (wrapped) {
-      r.reset();
-      haveDepth = false;
-      lastDisparity = null;
-      lastDepthAt = lastFaceAt = 0;
-      calibrator = new DepthCalibrator(0.05);
-      steadyDisparity.fill(0);
-      depthMetres.fill(state.near);
-      depthHalf.fill(toHalf(state.near));
-      noiseMap.fill(0);
-      noiseHalf.fill(0);
-      r.setNoise(noiseHalf);
-      state.depthNoise = state.depthFps = 0;
-      state.faceMetres = NaN;
-      state.flashAt = -Infinity;
-      refillDepthHistory = true;
-    }
+    if (wrapped) resetVideoHistory();
     if (dt !== null && dt > 1 / 120 && dt < 0.2) state.frameDt += (dt - state.frameDt) * 0.05;
-    r.pushFrame(video, depthHalf);
+    graphics.current?.pushFrame(video, depthHalf);
     if (finder && autoScaleInput.checked && lastDisparity && _now - lastFaceAt > 200) {
       lastFaceAt = _now;
       updateScaleFromFace(finder.find(video, _now), lastDisparity);
     }
-    if (!busy) {
+    if (!busy && worker.ready && !cameraLost) {
       busy = true;
       const epoch = clock.epoch;
+      const generation = worker.generation;
+      const ticket = ++captureTicket;
       createImageBitmap(video, { resizeWidth: depthWidth, resizeHeight: depthHeight, resizeQuality: 'medium' })
         .then((bitmap) => {
-          if (epoch !== clock.epoch) { bitmap.close(); busy = false; return; }
+          if (ticket !== captureTicket || epoch !== clock.epoch) {
+            bitmap.close();
+            if (ticket === captureTicket) busy = !worker.ready;
+            return;
+          }
           inferenceEpoch = epoch;
-          worker.postMessage({ type: 'frame', bitmap } satisfies WorkerIn, [bitmap]);
+          if (!worker.frame(bitmap, generation) && ticket === captureTicket) busy = !worker.ready;
         })
-        .catch(() => (busy = false));
+        .catch(() => { if (ticket === captureTicket) busy = !worker.ready; });
     }
-    video.requestVideoFrameCallback(onFrame);
+    if (!cameraLost) frameCallback = video.requestVideoFrameCallback(onFrame);
   };
-  video.requestVideoFrameCallback(onFrame);
+  let frameCallback = video.requestVideoFrameCallback(onFrame);
+  function watchCamera(): void {
+    const stream = video.srcObject as MediaStream;
+    const track = stream.getVideoTracks()[0];
+    const lost = () => {
+      if (cameraLost) return;
+      cameraLost = true;
+      video.cancelVideoFrameCallback(frameCallback);
+      clock.reset(); // invalidate captures/inferences from the disconnected stream
+      showStatus();
+      reconnect(cameraVideo, next => {
+        const previous = video;
+        video = next;
+        (previous.srcObject as MediaStream).getTracks().forEach(track => track.stop());
+        cameraLost = false;
+        resetVideoHistory();
+        watchCamera();
+        showStatus();
+        if (!cameraLost) frameCallback = video.requestVideoFrameCallback(onFrame);
+      });
+    };
+    track.addEventListener('ended', lost, { once: true });
+    if (track.readyState === 'ended') lost();
+  }
+  if (!clipName) watchCamera();
 }
 
 /** Test-room source: a ray-traced room with exact depth, rendered in a worker on a fixed 30 fps simulation clock. */
 function startScene(): void {
   const [fw, fh, dw, dh] = [480, 270, 192, 108];
-  const r = makeRenderer({ frameWidth: 640, frameHeight: 360, depthWidth: dw, depthHeight: dh, layers: LAYERS });
-  renderer = r;
+  const graphics = recoveringRenderer({ frameWidth: 640, frameHeight: 360, depthWidth: dw, depthHeight: dh, layers: LAYERS });
   state.mirror = false;
   setToggle('mirror', false);
   state.device = 'exact (test room)';
@@ -484,7 +540,7 @@ function startScene(): void {
   worker.onmessage = (e: MessageEvent<SceneOut>) => {
     const { bitmap, depth } = e.data;
     toHalfArray(depth, depthHalf);
-    r.pushFrame(bitmap, depthHalf);
+    graphics.current?.pushFrame(bitmap, depthHalf);
     bitmap.close();
     worker.postMessage({ type: 'ack' } satisfies SceneIn);
     const now = performance.now();
