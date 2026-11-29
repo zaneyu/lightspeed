@@ -10,6 +10,7 @@ export interface TourHost {
   source: Source;
   getSpeed(): number;
   setSpeed(speed: number): void;
+  flashSeconds(): number;
   setView(view: { split?: boolean; mode?: 0 | 1 | 2; doppler?: boolean; ghost?: boolean; boost?: number; boostMs?: number }): void;
   flash(): void;
 }
@@ -68,7 +69,9 @@ const SWEEP_MS = 3000;
 export class Tour {
   private index = -1;
   private stepStart = 0;
+  private stepMs = 0;
   private fired = 0;
+  private flashUntil = -Infinity;
   private sweepFrom = 1;
   private loop = false;
   private raf = 0;
@@ -122,6 +125,9 @@ export class Tour {
     this.bodyEl.textContent = text.body;
     const speed = this.host.source === 'scene' && step.scene?.speed !== undefined ? step.scene.speed : step.speed;
     if (speed !== undefined) this.host.setSpeed(speed);
+    this.stepMs = step.flashes?.length
+      ? Math.min(11_000, Math.max(7_000, this.host.flashSeconds() * 1000 + 1_500))
+      : step.ms;
     if (step.sweepTo !== undefined) this.sweepFrom = speedToSlider(this.host.getSpeed());
     this.host.setView({ split: step.split, mode: step.mode, doppler: true, boost: step.boost, boostMs: step.boostMs,
       ghost: this.host.source === 'camera' && step.ghost === true });
@@ -137,12 +143,14 @@ export class Tour {
       const to = speedToSlider(step.sweepTo);
       this.host.setSpeed(u >= 1 ? step.sweepTo : sliderToSpeed(Math.min(0.998, this.sweepFrom + (to - this.sweepFrom) * ease)));
     }
-    while (step.flashes && this.fired < step.flashes.length && t >= step.flashes[this.fired]) {
+    while (step.flashes && this.fired < step.flashes.length && t >= step.flashes[this.fired] && now >= this.flashUntil) {
       this.host.flash();
       this.fired++;
+      const seconds = this.host.flashSeconds();
+      this.flashUntil = now + (Number.isFinite(seconds) ? Math.max(0, seconds) * 1000 : 0);
     }
-    this.barEl.style.transform = `scaleX(${Math.min(1, t / step.ms)})`;
-    if (t >= step.ms) {
+    this.barEl.style.transform = `scaleX(${Math.min(1, t / this.stepMs)})`;
+    if (t >= this.stepMs) {
       if (this.index + 1 < STEPS.length) this.enter(this.index + 1);
       else if (this.loop) this.enter(0);
       else return this.stop();
