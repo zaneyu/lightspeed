@@ -45,13 +45,18 @@ try {
   });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 
-  function collectErrors(page) {
+  function collectErrors(page, stage) {
     const errors = [];
+    let expectedClose = false;
     page.on('console', message => {
-      if (message.type() === 'error') errors.push(message.text());
+      if (message.type() === 'error') errors.push(`${stage}: ${message.text()}`);
     });
-    page.on('pageerror', error => errors.push(`Uncaught: ${error.message}`));
-    return errors;
+    page.on('pageerror', error => errors.push(`${stage}: uncaught: ${error.message}`));
+    page.on('crash', () => errors.push(`${stage}: page crashed`));
+    page.on('close', () => {
+      if (!expectedClose) errors.push(`${stage}: page closed unexpectedly`);
+    });
+    return { errors, expectClose: () => { expectedClose = true; } };
   }
 
   function relevantErrors(errors) {
@@ -83,7 +88,8 @@ try {
 
   // Camera source: the model and runtime must both be served from this build.
   const cameraPage = await context.newPage();
-  const cameraErrors = collectErrors(cameraPage);
+  const cameraStage = collectErrors(cameraPage, 'camera');
+  const cameraErrors = cameraStage.errors;
   await cameraPage.goto(`${origin}/?source=camera`, { waitUntil: 'networkidle' });
   try {
     await cameraPage.waitForFunction(() => /Depth\s+[1-9]\d*\s+fps/.test(document.querySelector('#stats')?.textContent || ''), null, { timeout: cameraTimeoutMs });
@@ -111,10 +117,13 @@ try {
   if (cameraViewState.outside !== 'true' || cameraViewState.timemap !== 'true') {
     throw new Error(`camera: O/P/P/T left unexpected controls: ${JSON.stringify(cameraViewState)}`);
   }
+  cameraStage.expectClose();
+  await cameraPage.close();
 
   // Keep the existing scene smoke checks and keyboard coverage.
   const page = await context.newPage();
-  const errors = collectErrors(page);
+  const sceneStage = collectErrors(page, 'scene');
+  const errors = sceneStage.errors;
 
   await page.goto(`${origin}/?source=scene`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(3000);
@@ -136,6 +145,7 @@ try {
 
   const unexpected = relevantErrors(errors);
   if (unexpected.length) throw new Error(`browser errors:\n${unexpected.join('\n')}`);
+  sceneStage.expectClose();
   await page.close();
 
   // Run the complete guided tour in a fresh test-room page. Instrument the
@@ -161,7 +171,8 @@ try {
       return originalUniform1f.call(this, location, value);
     };
   });
-  const tourErrors = collectErrors(tourPage);
+  const tourStage = collectErrors(tourPage, 'tour');
+  const tourErrors = tourStage.errors;
   await tourPage.goto(`${origin}/?source=scene`, { waitUntil: 'networkidle' });
   await tourPage.keyboard.press('g');
   await tourPage.waitForFunction(() => document.querySelector('#tour')?.hidden === true, null, { timeout: tourTimeoutMs });
@@ -181,6 +192,8 @@ try {
   const tourUnexpected = relevantErrors(tourErrors);
   if (tourUnexpected.length) throw new Error(`tour browser errors:\n${tourUnexpected.join('\n')}`);
 
+  tourStage.expectClose();
+  await tourPage.close();
   console.log(`Smoke passed: camera depth online; 20 s clean; brightness ${cameraBrightness.toFixed(3)} then ${postControlsBrightness.toFixed(3)} after O/P/P/T (outside and time map on); scene brightness ${brightness.toFixed(3)}; pressed ${keys.length} controls and Escape; guided tour completed with 2 flashes and default view/flight.`);
 } finally {
   await browser?.close();
