@@ -246,6 +246,8 @@ kbd {
 .hud.outside-active .toggles { max-height: max(88px, calc(100dvh - 160px - min(40dvh, 22.5vw))); overflow-y: auto; }
 .hud.outside-full .toggles { max-height: calc(100dvh - 32px); }
 .hud.outside-active > :not(.scrim):not(.outside-view) { z-index: 2; }
+.hud.outside-active:not(.outside-full) .readout { max-width: calc(60vw - max(var(--space-5), 4vw) - 2 * var(--space-4)); }
+.hud.outside-active .stats { top: var(--space-4); left: var(--space-4); right: auto; bottom: auto; text-align: left; }
 
 .dial {
   position: absolute;

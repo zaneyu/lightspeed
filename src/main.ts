@@ -273,6 +273,7 @@ const tour = new Tour(
 );
 
 function toggleTour(): void {
+  if (state.outside) setToggle('outside', false);
   if (tour.running) tour.stop();
   else tour.start(false);
 }
