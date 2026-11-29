@@ -37,11 +37,13 @@ The laptop sits on the table, facing the judges, about 1–2 m away. If nobody t
 5. **Catch the photon (10 s).** Press `N` to show where things are now. A teammate stands 2 m back. The judge tries to high-five the teammate *on screen*. They can't: the teammate on screen is only where they were seconds ago. The white outline shows the present position.
 6. **Close (5 s).** Press `T`. "Blue is light from now, red set off seconds ago. You're always seeing the past; we made it big enough to see."
 
+Optional flight beat: press `V`, then hold `I` or `L`. At walking-pace light, a stroll is relativistic: the room crowds ahead and shifts colour. `S` keeps the real-light half still. This is a traveller passing the laptop now, not a view from another position. Press `V` again to ease to rest.
+
 ## Likely questions
 
 - **"Is the depth real?"** It's estimated by a neural network from one camera (Depth Anything V2), not measured. Your eyes set the scale: they're about 63 mm apart. Press `Z` to show the depth map.
 - **"Is the colour real physics?"** The Doppler factor and beaming are exact for the motion we measure. The spectrum is a sketch, though: we treat each pixel as three wavelengths, and fold shifts past the visible band back in rather than letting them go invisible.
-- **"What's left out?"** Aberration, the transverse Doppler effect and camera motion. Slow movement, under about 0.3 m/s, shows no colour, because the depth model jitters that much. All of this is in the README.
+- **"What's left out?"** Source motion is radial only. Fly adds traveller aberration and Doppler as they pass the laptop, but we cannot reconstruct the room from another position or outside the camera's view. Slow source movement, under about 0.3 m/s, shows no colour because of depth noise.
 - **"Does anything go online?"** No. The models, the runtime and the video all stay on this laptop.
-- **"What did AI do?"** Claude Code (Claude Opus 5.5) was the pair programmer for the code, shader and test room, all checked in the browser and on a real webcam.
+- **"What did AI do?"** Claude helped create the first version and now designs and reviews; Codex implements the changes and runs automated checks. Browser reviews are recorded in the PRs. Camera, lighting and phone measurements need humans.
 - **"How did the idea come about?"** The "Out of sync" theme. Every pixel of a photo is out of sync with every other by exactly its distance, and we made that gap big enough to see.
