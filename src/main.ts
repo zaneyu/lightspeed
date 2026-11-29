@@ -90,6 +90,8 @@ const state = {
   speed: 1.4, // walking pace: at a crowded table the background is only 2-4 m away
   source: 'scene' as Source,
   flashAt: -Infinity, // performance.now() when the last flash left the camera
+  frozenAt: null as number | null, // performance.now() when P stopped history capture
+  frozenFrameDt: null as number | null, // preserve the frame clock captured at freeze time
   scale: 1, // depth scale from the face (1 = the sliders as set)
   faceMetres: NaN,
   faceSeenAt: -Infinity,
@@ -285,6 +287,20 @@ function flash(): void {
   state.flashAt = performance.now();
 }
 
+function toggleFreeze(): void {
+  if (!renderer) return;
+  if (state.frozenAt === null) {
+    state.frozenAt = performance.now();
+    state.frozenFrameDt = state.frameDt;
+  }
+  else {
+    state.frozenAt = null;
+    state.frozenFrameDt = null;
+    renderer.reset();
+  }
+  updateReadout();
+}
+
 const tour = new Tour(
   {
     get source() {
@@ -316,7 +332,10 @@ const tour = new Tour(
 function toggleTour(): void {
   if (state.outside) setToggle('outside', false);
   if (tour.running) tour.stop();
-  else tour.start(false);
+  else {
+    if (state.frozenAt !== null) toggleFreeze();
+    tour.start(false);
+  }
 }
 
 // Attract mode: any key or click stops it and hands the controls back.
@@ -333,7 +352,10 @@ window.addEventListener('pointerdown', (event) => {
   }
 }, { capture: true });
 setInterval(() => {
-  if (!hud.hidden && !state.outside && !tour.running && performance.now() - lastInput > ATTRACT_AFTER_MS) tour.start(true);
+  if (!hud.hidden && !state.outside && !tour.running && performance.now() - lastInput > ATTRACT_AFTER_MS) {
+    if (state.frozenAt !== null) toggleFreeze();
+    tour.start(true);
+  }
 }, 1000);
 
 // Clicking the picture itself fires a flash.
@@ -384,6 +406,7 @@ window.addEventListener('keydown', (e) => {
   const preset = SPEED_PRESETS.find((p) => p.key === e.key);
   if (preset) return setSpeed(preset.speed);
   switch (e.key.toLowerCase()) {
+    case 'p': if (!e.repeat) return toggleFreeze(); return;
     case 'd': return toggle('doppler');
     case 's': return toggle('split');
     case 't': return toggle('timemap');
@@ -416,7 +439,10 @@ function updateReadout(): void {
   speedEl.textContent = formatSpeed(state.speed);
   speedEl.classList.toggle('long', long);
   unitEl.textContent = 'm/s';
-  let caption = describe(state.speed, state.farMetres);
+  const elapsed = state.frozenAt === null ? 0 : Math.max(0, (performance.now() - state.frozenAt) / 1000);
+  let caption = state.frozenAt === null
+    ? describe(state.speed, state.farMetres)
+    : `The world stopped ${elapsed.toFixed(1)} s ago. Light from the back wall is still arriving for ${Math.max(0, lightDelay(state.farMetres, state.speed) - elapsed).toFixed(1)} s.`;
   // The buffer holds a fixed number of frames, so a slow camera remembers longer.
   const memory = LAYERS * state.frameDt;
   if (lightDelay(state.farMetres, state.speed) > memory) {
@@ -653,7 +679,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
     const { wrapped, dt } = clock.observe(meta.mediaTime);
     if (wrapped) resetVideoHistory();
     if (dt !== null && dt > 1 / 120 && dt < 0.2) state.frameDt += (dt - state.frameDt) * 0.05;
-    graphics.current?.pushFrame(video, depthHalf);
+    if (state.frozenAt === null) graphics.current?.pushFrame(video, depthHalf);
     if (finder && autoScaleInput.checked && lastDisparity && _now - lastFaceAt > 200) {
       lastFaceAt = _now;
       updateScaleFromFace(finder.find(video, _now), lastDisparity, _now);
@@ -730,7 +756,7 @@ function startScene(): void {
     const { bitmap, depth } = e.data;
     pointerDepth = depth;
     toHalfArray(depth, depthHalf);
-    graphics.current?.pushFrame(bitmap, depthHalf);
+    if (state.frozenAt === null) graphics.current?.pushFrame(bitmap, depthHalf);
     bitmap.close();
     worker.postMessage({ type: 'ack' } satisfies SceneIn);
     const now = performance.now();
@@ -770,8 +796,8 @@ function loop(now: number): void {
     try { renderer.render({
       outside: outsideView(now),
       invSpeed: Number.isFinite(state.speed) ? 1 / state.speed : 0,
-      frameDt: state.frameDt,
-      depthLagFrames: depthLagFrames(state.depthLagSeconds, state.frameDt, state.source === 'camera' && params.get('lag') !== '0'),
+      frameDt: state.frozenAt === null ? state.frameDt : (state.frozenFrameDt ?? state.frameDt),
+      depthLagFrames: depthLagFrames(state.depthLagSeconds, state.frozenAt === null ? state.frameDt : (state.frozenFrameDt ?? state.frameDt), state.source === 'camera' && params.get('lag') !== '0'),
       mode: state.mode,
       doppler: state.doppler,
       colourGate: params.get('gate') === '1',
@@ -781,6 +807,7 @@ function loop(now: number): void {
       mirror: state.mirror,
       timeMapSeconds: Math.min(LAYERS * state.frameDt, Math.max(0.5, lightDelay(state.farMetres, state.speed))),
       flashAge: (now - state.flashAt) / 1000,
+      freezeFrames: state.frozenAt === null ? 0 : (now - state.frozenAt) / 1000 / (state.frozenFrameDt ?? state.frameDt),
       depthScale: state.scale,
       boost: flight.velocity,
       hfovDegrees: state.source === 'camera' ? CAMERA_HFOV : SCENE_HFOV,

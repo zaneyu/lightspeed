@@ -170,6 +170,24 @@ export function ringLayer(head: number, framesAgo: number, layers: number): numb
   return (((head - Math.round(framesAgo)) % layers) + layers) % layers;
 }
 
+/** Solve the frozen retarded-time fixed point for a depth history in metres. */
+export function frozenFramesAgo(
+  depthAt: (framesAgo: number) => number,
+  invSpeed: number,
+  frameDt: number,
+  freezeFrames: number,
+  maxFrames = Infinity,
+): number {
+  const framesPerMetre = invSpeed / frameDt;
+  let z = depthAt(0);
+  let k = 0;
+  for (let i = 0; i < 3; i++) {
+    k = Math.min(Math.max(z * framesPerMetre - freezeFrames, 0), maxFrames);
+    z = depthAt(k);
+  }
+  return Math.min(Math.max(z * framesPerMetre - freezeFrames, 0), maxFrames);
+}
+
 /** How long light takes to cross `metres` at `speed` m/s. */
 export function lightDelay(metres: number, speed: number): number {
   return Number.isFinite(speed) ? metres / speed : 0;

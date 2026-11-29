@@ -8,6 +8,7 @@ uniform float uDt;
 uniform float uInvC;
 uniform float uDepthScale;
 uniform float uDepthLagFrames;
+uniform float uFreezeFrames;
 float gMaxK;
 
 float layerOf(float k) {
@@ -23,9 +24,9 @@ vec3 retardedAt(vec2 uv, float invC) {
   float z = depthAt(uv, 0.0);
   float k = 0.0;
   for (int i = 0; i < 3; i++) {
-    k = min(z * framesPerMetre, gMaxK);
+    k = clamp(z * framesPerMetre - uFreezeFrames, 0.0, gMaxK);
     z = depthAt(uv, k);
   }
-  float wanted = z * framesPerMetre;
-  return vec3(min(wanted, gMaxK), wanted, z);
+  float wanted = z * framesPerMetre - uFreezeFrames;
+  return vec3(clamp(wanted, 0.0, gMaxK), wanted, z);
 }`;
