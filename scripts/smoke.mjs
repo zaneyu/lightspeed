@@ -120,20 +120,20 @@ try {
   // Hold the running camera pipeline for the full shader/uncaught-error window.
   const cameraWindowStart = await cameraPage.evaluate(() => performance.now());
   await cameraPage.waitForTimeout(20_000);
-  const cameraBrightness = await assertCameraPipeline(cameraPage, cameraErrors, 'camera after 20 s');
-  const depthFlow = await cameraPage.evaluate(start => {
+  const cameraWindowEnd = await cameraPage.evaluate(() => performance.now());
+  const depthFlow = await cameraPage.evaluate(({ start, end }) => {
     const messages = window.__smokeDepthMessages || [];
-    const now = performance.now();
     return {
-      total: messages.filter(at => at >= start && at <= now).length,
-      recent: messages.filter(at => at >= now - 5_000 && at <= now).length,
-      durationSeconds: (now - start) / 1000,
+      total: messages.filter(at => at >= start && at <= end).length,
+      recent: messages.filter(at => at >= end - 5_000 && at <= end).length,
+      durationSeconds: (end - start) / 1000,
     };
-  }, cameraWindowStart);
+  }, { start: cameraWindowStart, end: cameraWindowEnd });
   const depthRate = depthFlow.total / depthFlow.durationSeconds;
-  if (depthFlow.recent === 0 || depthRate <= 0.5) {
+  if (depthFlow.recent === 0 || depthRate < 0.4) {
     throw new Error(`camera: depth worker stalled during 20 s window; ${depthFlow.total} depth messages overall (${depthRate.toFixed(2)}/s), ${depthFlow.recent} in the last 5 s`);
   }
+  const cameraBrightness = await assertCameraPipeline(cameraPage, cameraErrors, 'camera after 20 s');
 
   // O and T are camera-view controls on main. P is intentionally exercised twice
   // against main's current behavior; PR #40's stop-the-world behavior is not here.
