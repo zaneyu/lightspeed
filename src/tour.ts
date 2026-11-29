@@ -94,6 +94,7 @@ export class Tour {
   /** `loop` = attract mode: repeat forever and invite people to take over. */
   start(loop: boolean): void {
     this.stop(false);
+    this.flashUntil = -Infinity;
     this.loop = loop;
     this.hintEl.textContent = loop ? 'Press any key to take over' : 'Esc to stop';
     this.el.hidden = false;
