@@ -70,8 +70,9 @@ void main() {
   if (uMirror > 0.5) uv.x = 1.0 - uv.x;
   gMaxK = float(max(uCount - 1, 0));
   float invC = uSplit > 0.5 && displayUv.x < 0.5 ? 0.0 : uInvC;
-  float k = retardedAt(uv, invC).x;
-  float z = depthAt(uv, k);
+  vec3 hit = retardedAt(uv, invC);
+  float k = hit.x;
+  float z = hit.z;
   vec2 o = uScale / vec2(256.0, 144.0);
   float jump = max(max(abs(depthAt(uv + vec2(o.x, 0.0), k) - z), abs(depthAt(uv - vec2(o.x, 0.0), k) - z)),
     max(abs(depthAt(uv + vec2(0.0, o.y), k) - z), abs(depthAt(uv - vec2(0.0, o.y), k) - z))) / max(z, 1e-4);
@@ -167,7 +168,7 @@ export class OutsidePass {
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, depths);
     gl.uniform1i(this.u(this.points, 'uPicture'), 0); gl.uniform1i(this.u(this.points, 'uDepths'), 1);
     for (const [name, value] of Object.entries({ uHead: head, uCount: count, uLayers: layers })) gl.uniform1i(this.u(this.points, name), value);
-    for (const [name, value] of Object.entries({ uDt: p.frameDt, uInvC: p.invSpeed, uDepthScale: p.depthScale,
+    for (const [name, value] of Object.entries({ uDt: p.frameDt, uInvC: p.invSpeed, uFreezeFrames: p.freezeFrames, uDepthScale: p.depthScale,
       uDepthLagFrames: p.depthLagFrames, uMirror: +p.mirror, uSplit: +p.split, uDepthIsRange: +p.depthIsRange,
       uPointSize: 2.5 * dpr * view.focus })) gl.uniform1f(this.u(this.points, name), value);
     gl.uniform2f(this.u(this.points, 'uScale'), scale[0], scale[1]);

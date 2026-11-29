@@ -28,6 +28,7 @@ export interface RenderParams {
   mirror: boolean;
   timeMapSeconds: number; // delay shown as the top of the time-map colour scale
   flashAge: number; // seconds since the flash left the camera (Infinity = no flash)
+  freezeFrames: number; // frames elapsed since P stopped history capture (0 = live)
   depthScale: number; // multiplies every stored depth at render time (face auto-scale; 1 = as stored)
   velocitySeconds: number; // time span of the depth difference that gives radial velocity
   deadZone: number; // radial speeds below this (m/s) count as depth-model noise
@@ -221,8 +222,8 @@ void main() {
 
   gMaxK = float(max(uCount - 1, 0));
   vec3 hit = retardedAt(uv, invC);
-  float k = hit.x;
   float wanted = hit.y;
+  float k = hit.x;
   float z = hit.z;
 
   float k0 = floor(k);
@@ -233,7 +234,8 @@ void main() {
   // Doppler: split the colour into three primaries, shift each primary's
   // wavelength by s, and recombine. At rest (s = 1) this is the identity.
   if (uDoppler > 0.5 && invC > 0.0) {
-    float beta = clamp(radialVelocity(uv, k) * invC, -0.95, 0.95);
+    float velocity = wanted <= 0.0 ? 0.0 : radialVelocity(uv, k);
+    float beta = clamp(velocity * invC, -0.95, 0.95);
     float s = sqrt((1.0 + beta) / (1.0 - beta)) / boostFrequency;
     vec3 weights = uRestInv * lin;
     mat3 shifted = mat3(spectral(600.0 * s), spectral(545.0 * s), spectral(450.0 * s));
@@ -249,7 +251,9 @@ void main() {
   // to come back, so the lit band crawls outwards at c/2. With real light the
   // whole room lights at once (the split screen's left half shows this).
   if (uFlashAge < 60.0) {
-    float sinceHit = uFlashAge - k * uDt - z * invC; // pulse age at the surface, at the moment shown
+    float sinceHit = uFreezeFrames > 0.0
+      ? uFlashAge - 2.0 * z * invC
+      : uFlashAge - k * uDt - z * invC; // pulse age at the surface, at the moment shown
     float g = smoothstep(-0.08, 0.0, sinceHit) * exp(-max(sinceHit, 0.0) / 0.6);
     g *= mix(1.0, 1.0 / (1.0 + 0.08 * z * z), 0.4); // a flash fades with distance
     lin = lin * (1.0 + 4.0 * g) + g * 0.35 * vec3(1.0, 0.96, 0.88);
@@ -532,6 +536,7 @@ export class Renderer {
     gl.uniform1f(this.u('uTimeMapSeconds'), p.timeMapSeconds);
     gl.uniform2f(this.u('uDepthTexel'), 1 / this.spec.depthWidth, 1 / this.spec.depthHeight);
     gl.uniform1f(this.u('uFlashAge'), Number.isFinite(p.flashAge) ? p.flashAge : 1e6);
+    gl.uniform1f(this.u('uFreezeFrames'), p.freezeFrames);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (outside) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);

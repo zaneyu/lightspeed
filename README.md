@@ -49,6 +49,7 @@ Recorded video takes precedence over `?source=`. Its history and depth/noise sta
 | `1`–`5` | Real light, Cheetah (30 m/s), Usain Bolt (10.4), Jogging (3), Walking (1.4) |
 | `←` `→` | Nudge the speed |
 | `D` | Doppler colour on/off |
+| `P` | Stop/resume the world; light already on its way keeps arriving |
 | `S` | Split screen: real light on the left, slow light on the right |
 | `T` | Time map: colour each pixel by how old its light is |
 | `Z` | Show the depth map |
