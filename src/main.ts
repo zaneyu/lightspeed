@@ -35,6 +35,7 @@ import { Tour, type Source } from './tour';
 import { localClipUrl, VideoClock } from './video-source';
 import { ContextRecovery, DepthRecovery, reconnect } from './recovery';
 import { DepthWarmup } from './depth-warmup';
+import { DepthLag, depthLagFrames } from './depth-lag';
 import { Flight } from './flight';
 
 // History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
@@ -94,6 +95,7 @@ const state = {
   farMetres: 6, // 95th-percentile depth: "the back of the room" in the caption
   depthFps: 0,
   depthMs: NaN,
+  depthLagSeconds: 0,
   renderFps: 0,
   device: '',
 };
@@ -381,6 +383,9 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
   const playing = clipName ? `Playing ${clipName} on a loop` : '';
   const clock = new VideoClock();
   let inferenceEpoch = 0;
+  let sentAt = NaN;
+  const depthLag = new DepthLag(DEPTH_SMOOTHING);
+  state.depthLagSeconds = 0;
   depthWarmup.reset();
 
   const aspect = video.videoHeight / video.videoWidth;
@@ -434,6 +439,10 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
       } else if (msg.type === 'depth') {
         busy = false;
         if (inferenceEpoch !== clock.epoch) return;
+        const now = performance.now();
+        depthLag.note(sentAt, now);
+        sentAt = NaN;
+        state.depthLagSeconds = depthLag.seconds;
         if (Number.isFinite(msg.ms) && msg.ms >= 0) {
           state.depthMs = Number.isFinite(state.depthMs) ? state.depthMs + (msg.ms - state.depthMs) * 0.2 : msg.ms;
         }
@@ -444,7 +453,6 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
         lastDisparity = msg.data;
         // Stored at scale 1; the face scale is applied in the shader (see RenderParams.depthScale).
         calibrator.toMetres(msg.data, scratch, state.near, state.far);
-        const now = performance.now();
         if (haveDepth) {
           if (lastDepthAt) {
             noteDepthNoise(depthMetres, scratch, (now - lastDepthAt) / 1000, noiseMap);
@@ -468,11 +476,19 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
       lastDepthAt = 0;
       state.depthFps = 0;
       state.depthMs = NaN;
+      resetDepthTiming();
       showStatus(retrying ? 'Depth model restarting…'
         : `Depth model failed: ${reason}. Keeping the last depth; reload or use the test room.`);
     });
 
+  function resetDepthTiming(): void {
+    sentAt = NaN;
+    depthLag.reset();
+    state.depthLagSeconds = 0;
+  }
+
   function resetVideoHistory(): void {
+    resetDepthTiming();
     graphics.current?.reset();
     haveDepth = false;
     lastDisparity = null;
@@ -535,7 +551,11 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
             return;
           }
           inferenceEpoch = epoch;
-          if (!worker.frame(bitmap, generation) && ticket === captureTicket) busy = !worker.ready;
+          sentAt = performance.now();
+          if (!worker.frame(bitmap, generation) && ticket === captureTicket) {
+            sentAt = NaN;
+            busy = !worker.ready;
+          }
         })
         .catch(() => { if (ticket === captureTicket) busy = !worker.ready; });
     }
@@ -623,6 +643,7 @@ function loop(now: number): void {
     renderer.render({
       invSpeed: Number.isFinite(state.speed) ? 1 / state.speed : 0,
       frameDt: state.frameDt,
+      depthLagFrames: depthLagFrames(state.depthLagSeconds, state.frameDt, state.source === 'camera' && params.get('lag') !== '0'),
       mode: state.mode,
       doppler: state.doppler,
       colourGate: params.get('gate') === '1',
