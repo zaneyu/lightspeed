@@ -1,10 +1,22 @@
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 
-const origin = 'http://127.0.0.1:4176';
-const preview = spawn('npm', ['run', 'preview', '--', '--host', '127.0.0.1', '--strictPort'], {
+const port = await new Promise((resolve, reject) => {
+  const server = createServer();
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', () => {
+    const address = server.address();
+    if (!address || typeof address === 'string') return reject(new Error('could not allocate preview port'));
+    server.close(error => error ? reject(error) : resolve(address.port));
+  });
+});
+const origin = `http://127.0.0.1:${port}`;
+const cameraTimeoutMs = 180_000;
+const tourTimeoutMs = 100_000;
+const preview = spawn('npm', ['run', 'preview', '--', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
   stdio: 'inherit',
   env: process.env,
 });
@@ -26,24 +38,88 @@ try {
   await waitForPreview();
   browser = await chromium.launch({
     headless: true,
-    args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'],
+    args: [
+      '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader',
+      '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+    ],
   });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  const errors = [];
-  page.on('console', message => {
-    if (message.type() === 'error') errors.push(message.text());
-  });
-  page.on('pageerror', error => errors.push(`Uncaught: ${error.message}`));
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+
+  function collectErrors(page) {
+    const errors = [];
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    page.on('pageerror', error => errors.push(`Uncaught: ${error.message}`));
+    return errors;
+  }
+
+  function relevantErrors(errors) {
+    return errors.filter(message => /shader:|link:|Uncaught/i.test(message));
+  }
+
+  async function canvasBrightness(page) {
+    const screenshot = PNG.sync.read(await page.locator('#view').screenshot());
+    let brightness = 0;
+    for (let i = 0; i < screenshot.data.length; i += 4) {
+      brightness += (screenshot.data[i] + screenshot.data[i + 1] + screenshot.data[i + 2]) / (3 * 255);
+    }
+    return brightness / (screenshot.width * screenshot.height);
+  }
+
+  async function assertCameraPipeline(page, errors, label) {
+    const stats = await page.locator('#stats').innerText();
+    if (!/Depth\s+[1-9]\d*\s+fps/.test(stats)) {
+      throw new Error(`${label}: no depth result observed; stats were: ${stats}`);
+    }
+    const unexpected = relevantErrors(errors);
+    if (unexpected.length) throw new Error(`${label}: browser errors:\n${unexpected.join('\n')}`);
+    const brightness = await canvasBrightness(page);
+    if (!(brightness > 0.05)) {
+      throw new Error(`${label}: canvas mean brightness ${brightness.toFixed(4)} is not above 0.05`);
+    }
+    return brightness;
+  }
+
+  // Camera source: the model and runtime must both be served from this build.
+  const cameraPage = await context.newPage();
+  const cameraErrors = collectErrors(cameraPage);
+  await cameraPage.goto(`${origin}/?source=camera`, { waitUntil: 'networkidle' });
+  try {
+    await cameraPage.waitForFunction(() => /Depth\s+[1-9]\d*\s+fps/.test(document.querySelector('#stats')?.textContent || ''), null, { timeout: cameraTimeoutMs });
+  } catch {
+    const status = await cameraPage.locator('#status').innerText().catch(() => '');
+    const stats = await cameraPage.locator('#stats').innerText().catch(() => '');
+    throw new Error(`camera: timed out waiting for a depth result after ${cameraTimeoutMs / 1000}s; status: ${status || '(empty)'}; stats: ${stats || '(empty)'}; browser errors:\n${relevantErrors(cameraErrors).join('\n') || '(none)'}`);
+  }
+
+  // Hold the running camera pipeline for the full shader/uncaught-error window.
+  await cameraPage.waitForTimeout(20_000);
+  const cameraBrightness = await assertCameraPipeline(cameraPage, cameraErrors, 'camera after 20 s');
+
+  // O and T are camera-view controls on main. P is intentionally exercised twice
+  // against main's current behavior; PR #40's stop-the-world behavior is not here.
+  for (const key of ['o', 'p', 'p', 't']) {
+    await cameraPage.keyboard.press(key);
+    await cameraPage.waitForTimeout(250);
+  }
+  const postControlsBrightness = await assertCameraPipeline(cameraPage, cameraErrors, 'camera after O, P, P, T');
+  const cameraViewState = await cameraPage.evaluate(() => ({
+    outside: document.querySelector('[data-toggle="outside"]')?.getAttribute('aria-pressed'),
+    timemap: document.querySelector('[data-toggle="timemap"]')?.getAttribute('aria-pressed'),
+  }));
+  if (cameraViewState.outside !== 'true' || cameraViewState.timemap !== 'true') {
+    throw new Error(`camera: O/P/P/T left unexpected controls: ${JSON.stringify(cameraViewState)}`);
+  }
+
+  // Keep the existing scene smoke checks and keyboard coverage.
+  const page = await context.newPage();
+  const errors = collectErrors(page);
 
   await page.goto(`${origin}/?source=scene`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(3000);
 
-  const screenshot = PNG.sync.read(await page.locator('#view').screenshot());
-  let brightness = 0;
-  for (let i = 0; i < screenshot.data.length; i += 4) {
-    brightness += (screenshot.data[i] + screenshot.data[i + 1] + screenshot.data[i + 2]) / (3 * 255);
-  }
-  brightness /= screenshot.width * screenshot.height;
+  const brightness = await canvasBrightness(page);
   if (!(brightness > 0.05)) throw new Error(`canvas mean brightness ${brightness.toFixed(4)} is not above 0.05`);
 
   const keys = [
@@ -58,9 +134,54 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(500);
 
-  const unexpected = errors.filter(message => /shader:|link:|Uncaught/i.test(message));
+  const unexpected = relevantErrors(errors);
   if (unexpected.length) throw new Error(`browser errors:\n${unexpected.join('\n')}`);
-  console.log(`Smoke passed: mean canvas brightness ${brightness.toFixed(3)}; pressed ${keys.length} controls and Escape.`);
+  await page.close();
+
+  // Run the complete guided tour in a fresh test-room page. Instrument the
+  // renderer's flash-age uniform so the check counts actual flash triggers.
+  const tourPage = await context.newPage();
+  await tourPage.addInitScript(() => {
+    const names = new WeakMap();
+    const originalGetUniformLocation = WebGL2RenderingContext.prototype.getUniformLocation;
+    const originalUniform1f = WebGL2RenderingContext.prototype.uniform1f;
+    WebGL2RenderingContext.prototype.getUniformLocation = function (program, name) {
+      const location = originalGetUniformLocation.call(this, program, name);
+      if (location) names.set(location, name);
+      return location;
+    };
+    WebGL2RenderingContext.prototype.uniform1f = function (location, value) {
+      if (names.get(location) === 'uFlashAge') {
+        const previous = window.__smokeLastFlashAge;
+        if (typeof previous === 'number' && value < previous - 0.5 && value < 0.5) {
+          window.__smokeFlashEvents = (window.__smokeFlashEvents || 0) + 1;
+        }
+        window.__smokeLastFlashAge = value;
+      }
+      return originalUniform1f.call(this, location, value);
+    };
+  });
+  const tourErrors = collectErrors(tourPage);
+  await tourPage.goto(`${origin}/?source=scene`, { waitUntil: 'networkidle' });
+  await tourPage.keyboard.press('g');
+  await tourPage.waitForFunction(() => document.querySelector('#tour')?.hidden === true, null, { timeout: tourTimeoutMs });
+  await tourPage.waitForTimeout(500);
+
+  const tourState = await tourPage.evaluate(() => ({
+    split: document.querySelector('[data-toggle="split"]')?.getAttribute('aria-pressed'),
+    timemap: document.querySelector('[data-toggle="timemap"]')?.getAttribute('aria-pressed'),
+    fly: document.querySelector('[data-toggle="fly"]')?.getAttribute('aria-pressed'),
+    flightReadoutHidden: document.querySelector('#flight-readout')?.hidden,
+    flashEvents: window.__smokeFlashEvents || 0,
+  }));
+  if (tourState.split !== 'false' || tourState.timemap !== 'false' || tourState.fly !== 'false' || !tourState.flightReadoutHidden) {
+    throw new Error(`tour: did not end in the default view/flight state: ${JSON.stringify(tourState)}`);
+  }
+  if (tourState.flashEvents !== 2) throw new Error(`tour: expected 2 flashes, observed ${tourState.flashEvents}`);
+  const tourUnexpected = relevantErrors(tourErrors);
+  if (tourUnexpected.length) throw new Error(`tour browser errors:\n${tourUnexpected.join('\n')}`);
+
+  console.log(`Smoke passed: camera depth online; 20 s clean; brightness ${cameraBrightness.toFixed(3)} then ${postControlsBrightness.toFixed(3)} after O/P/P/T (outside and time map on); scene brightness ${brightness.toFixed(3)}; pressed ${keys.length} controls and Escape; guided tour completed with 2 flashes and default view/flight.`);
 } finally {
   await browser?.close();
   preview.kill('SIGTERM');
