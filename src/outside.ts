@@ -27,6 +27,13 @@ export function pinhole(hfov: number, aspect: number): number[] {
   return [x, x / aspect];
 }
 
+/** CPU reference for point backprojection; also places the camera frustum. */
+export function backProject(uv: number[], depth: number, tan: number[], isRange: boolean): number[] {
+  const ray = [(2 * uv[0] - 1) * tan[0], (2 * uv[1] - 1) * tan[1], 1];
+  const scale = depth / (isRange ? Math.hypot(...ray) : 1);
+  return ray.map(value => value * scale);
+}
+
 export function outsideCamera(focus: number, yaw: number, pitch: number) {
   const d = Number.isFinite(focus) ? Math.max(0.5, focus) : 3, r = Math.max(1, d) * 1.4;
   const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
@@ -55,7 +62,7 @@ ${HISTORY_GLSL}
 ${VIEW}
 uniform sampler2D uPicture;
 uniform vec2 uScale;
-uniform float uMirror, uSplit, uPointSize;
+uniform float uMirror, uSplit, uPointSize, uDepthIsRange;
 out vec3 vColour;
 void main() {
   vec2 displayUv = (vec2(gl_VertexID % 256, gl_VertexID / 256) + 0.5) / vec2(256.0, 144.0);
@@ -69,7 +76,8 @@ void main() {
   float jump = max(max(abs(depthAt(uv + vec2(o.x, 0.0), k) - z), abs(depthAt(uv - vec2(o.x, 0.0), k) - z)),
     max(abs(depthAt(uv + vec2(0.0, o.y), k) - z), abs(depthAt(uv - vec2(0.0, o.y), k) - z))) / max(z, 1e-4);
   if (z <= 0.0 || jump > 0.25) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; vColour = vec3(0.0); return; }
-  gl_Position = projectWorld(z * vec3((2.0 * uv - 1.0) * uRawTan, 1.0));
+  vec3 ray = vec3((2.0 * uv - 1.0) * uRawTan, 1.0);
+  gl_Position = projectWorld(z * (uDepthIsRange > 0.5 ? normalize(ray) : ray));
   gl_PointSize = clamp(uPointSize / max(gl_Position.w, 0.05), 1.0, 12.0);
   vColour = texture(uPicture, displayUv).rgb;
 }`;
@@ -84,7 +92,8 @@ precision highp int;
 ${VIEW}
 uniform int uKind;
 uniform float uRadius;
-vec3 corner(int i) { return vec3(vec2(i == 1 || i == 2 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0) * uRawTan * 0.45, 0.45); }
+uniform vec3 uFrustumCorner;
+vec3 corner(int i) { return vec3(vec2(i == 1 || i == 2 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0) * uFrustumCorner.xy, uFrustumCorner.z); }
 void main() {
   vec3 p;
   if (uKind == 0) {
@@ -159,10 +168,12 @@ export class OutsidePass {
     gl.uniform1i(this.u(this.points, 'uPicture'), 0); gl.uniform1i(this.u(this.points, 'uDepths'), 1);
     for (const [name, value] of Object.entries({ uHead: head, uCount: count, uLayers: layers })) gl.uniform1i(this.u(this.points, name), value);
     for (const [name, value] of Object.entries({ uDt: p.frameDt, uInvC: p.invSpeed, uDepthScale: p.depthScale,
-      uDepthLagFrames: p.depthLagFrames, uMirror: +p.mirror, uSplit: +p.split, uPointSize: 2.5 * dpr * view.focus })) gl.uniform1f(this.u(this.points, name), value);
+      uDepthLagFrames: p.depthLagFrames, uMirror: +p.mirror, uSplit: +p.split, uDepthIsRange: +p.depthIsRange,
+      uPointSize: 2.5 * dpr * view.focus })) gl.uniform1f(this.u(this.points, name), value);
     gl.uniform2f(this.u(this.points, 'uScale'), scale[0], scale[1]);
     gl.drawArrays(gl.POINTS, 0, 256 * 144);
     bind(this.marker);
+    gl.uniform3fv(this.u(this.marker, 'uFrustumCorner'), backProject([1, 1], 0.45, raw, false));
     gl.uniform1i(this.u(this.marker, 'uKind'), 0); gl.uniform4f(this.u(this.marker, 'uTint'), 1, 1, 1, 1);
     gl.drawArrays(gl.LINES, 0, 16);
     const radius = shellRadius(p.invSpeed, p.flashAge);

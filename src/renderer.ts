@@ -33,6 +33,7 @@ export interface RenderParams {
   deadZone: number; // radial speeds below this (m/s) count as depth-model noise
   boost: Vec3; // traveller velocity: x right, y up, z into scene, m/s
   hfovDegrees: number;
+  depthIsRange: boolean; // exact scene uses unit-ray range; model/video depth is axial
 }
 
 // Fullscreen triangle generated from gl_VertexID: no vertex buffers needed.

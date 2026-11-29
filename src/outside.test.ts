@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { OutsideOrbit, outsideCamera, pinhole, shellRadius } from './outside';
+import { OutsideOrbit, outsideCamera, pinhole, backProject, shellRadius } from './outside';
 
 const dot = (a: number[], b: number[]) => a.reduce((sum, value, i) => sum + value * b[i], 0);
 
@@ -20,6 +20,19 @@ it('uses the source pinhole aspect, with a 90 degree horizontal FOV spanning x=+
   const [x, y] = pinhole(90, 2);
   expect(x).toBeCloseTo(1); expect(y).toBeCloseTo(0.5);
   expect(3 * x).toBeCloseTo(3); expect(3 * y).toBeCloseTo(1.5);
+});
+
+it('back-projects a synthetic wall to one plane within 1cm across the frame', () => {
+  const tan = pinhole(72, 16 / 9), wallZ = 8;
+  for (let y = 0; y <= 8; y++) for (let x = 0; x <= 16; x++) {
+    const uv = [x / 16, y / 8];
+    // SyntheticScene normalizes this ray, then ray/plane intersection gives t.
+    const length = Math.hypot((2 * uv[0] - 1) * tan[0], (2 * uv[1] - 1) * tan[1], 1);
+    const range = wallZ * length;
+    expect(Math.abs(backProject(uv, range, tan, true)[2] - wallZ)).toBeLessThan(0.01);
+    expect(backProject(uv, wallZ, tan, false)[2]).toBe(wallZ); // axial camera/video path
+  }
+  expect(backProject([0, 0], wallZ * Math.hypot(tan[0], tan[1], 1), tan, false)[2]).toBeGreaterThan(wallZ + 0.01);
 });
 
 it('holds a dragged view for five seconds then eases back to the twelve-second swing', () => {

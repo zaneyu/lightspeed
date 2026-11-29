@@ -733,6 +733,7 @@ function loop(now: number): void {
       depthScale: state.scale,
       boost: flight.velocity,
       hfovDegrees: state.source === 'camera' ? CAMERA_HFOV : 72,
+      depthIsRange: state.source === 'scene',
       velocitySeconds: state.source === 'camera' ? VELOCITY_SECONDS : 0.2,
       // The test room's depth is exact; the camera's is noisy, so ignore speeds under ~2x the noise.
       deadZone: state.source === 'camera'
