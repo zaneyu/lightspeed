@@ -90,6 +90,24 @@ try {
   const cameraPage = await context.newPage();
   const cameraStage = collectErrors(cameraPage, 'camera');
   const cameraErrors = cameraStage.errors;
+  await cameraPage.addInitScript(() => {
+    const descriptor = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+    if (!descriptor?.set || !descriptor.get) throw new Error('smoke: Worker.onmessage is not instrumentable');
+    Object.defineProperty(Worker.prototype, 'onmessage', {
+      configurable: descriptor.configurable,
+      enumerable: descriptor.enumerable,
+      get() { return descriptor.get.call(this); },
+      set(listener) {
+        const wrapped = typeof listener === 'function' ? function (event) {
+          if (event?.data?.type === 'depth') {
+            (window.__smokeDepthMessages ||= []).push(performance.now());
+          }
+          return listener.call(this, event);
+        } : listener;
+        return descriptor.set.call(this, wrapped);
+      },
+    });
+  });
   await cameraPage.goto(`${origin}/?source=camera`, { waitUntil: 'networkidle' });
   try {
     await cameraPage.waitForFunction(() => /Depth\s+[1-9]\d*\s+fps/.test(document.querySelector('#stats')?.textContent || ''), null, { timeout: cameraTimeoutMs });
@@ -100,8 +118,22 @@ try {
   }
 
   // Hold the running camera pipeline for the full shader/uncaught-error window.
+  const cameraWindowStart = await cameraPage.evaluate(() => performance.now());
   await cameraPage.waitForTimeout(20_000);
   const cameraBrightness = await assertCameraPipeline(cameraPage, cameraErrors, 'camera after 20 s');
+  const depthFlow = await cameraPage.evaluate(start => {
+    const messages = window.__smokeDepthMessages || [];
+    const now = performance.now();
+    return {
+      total: messages.filter(at => at >= start && at <= now).length,
+      recent: messages.filter(at => at >= now - 5_000 && at <= now).length,
+      durationSeconds: (now - start) / 1000,
+    };
+  }, cameraWindowStart);
+  const depthRate = depthFlow.total / depthFlow.durationSeconds;
+  if (depthFlow.recent === 0 || depthRate <= 0.5) {
+    throw new Error(`camera: depth worker stalled during 20 s window; ${depthFlow.total} depth messages overall (${depthRate.toFixed(2)}/s), ${depthFlow.recent} in the last 5 s`);
+  }
 
   // O and T are camera-view controls on main. P is intentionally exercised twice
   // against main's current behavior; PR #40's stop-the-world behavior is not here.
@@ -194,7 +226,7 @@ try {
 
   tourStage.expectClose();
   await tourPage.close();
-  console.log(`Smoke passed: camera depth online; 20 s clean; brightness ${cameraBrightness.toFixed(3)} then ${postControlsBrightness.toFixed(3)} after O/P/P/T (outside and time map on); scene brightness ${brightness.toFixed(3)}; pressed ${keys.length} controls and Escape; guided tour completed with 2 flashes and default view/flight.`);
+  console.log(`Smoke passed: camera depth online; 20 s clean at ${depthRate.toFixed(2)} depth messages/s (${depthFlow.recent} in the last 5 s); brightness ${cameraBrightness.toFixed(3)} then ${postControlsBrightness.toFixed(3)} after O/P/P/T (outside and time map on); scene brightness ${brightness.toFixed(3)}; pressed ${keys.length} controls and Escape; guided tour completed with 2 flashes and default view/flight.`);
 } finally {
   await browser?.close();
   preview.kill('SIGTERM');
