@@ -108,7 +108,7 @@ const state = {
   near: Number(nearInput.value),
   far: Number(farInput.value),
   frameDt: 1 / NOMINAL_FPS,
-  farMetres: 6, // 95th-percentile depth: "the back of the room" in the caption
+  farMetres: 3, // camera startup fallback until the first depth estimate arrives
   depthFps: 0,
   depthMs: NaN,
   depthLagSeconds: 0,

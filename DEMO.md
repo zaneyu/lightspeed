@@ -4,6 +4,7 @@ The laptop sits on the table, facing the judges, about 1–2 m away. If nobody t
 
 ## Before judging
 
+- Back of the room defaults to 3 m, tuned in the hall. If the far wall streaks magenta or black when someone leans in, press C and lower it; raise it if near people look flat.
 - [ ] Record a 60–90 s clip in good light (QuickTime → New Movie Recording, 720p), and put it in `public/clips/` as a fallback. Open it with `?video=clips/demo.mp4`; `M` still toggles mirror.
 - [ ] Run `npm run demo` (builds and serves `dist/` on port 4176), then open `http://localhost:4176/?source=camera` in Chrome. It does not open a browser automatically. Use full screen (`F`), and turn the Wi-Fi off to prove it runs offline.
 - [ ] Keep the laptop plugged in. Re-check depth fps after 30 minutes to catch thermal throttling.
