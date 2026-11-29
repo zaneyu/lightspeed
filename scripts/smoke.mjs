@@ -35,7 +35,9 @@ function pixelDifference(a, b, rect = { x: 0, y: 0, width: a.width, height: a.he
 }
 
 async function checkFrozenScene(browser, errors) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  // Keep the software-rendered canvas small so screenshot capture latency does
+  // not move the checks past the far wall's arrival time on slower machines.
+  const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('pageerror', error => errors.push(`Uncaught: ${error.message}`));
   await page.goto(`${origin}/?source=scene`, { waitUntil: 'networkidle' });
@@ -127,6 +129,7 @@ try {
   }
   await page.keyboard.press('Escape');
   await page.waitForTimeout(500);
+  await page.close();
 
   await checkFrozenScene(browser, errors);
 
