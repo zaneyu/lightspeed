@@ -144,6 +144,11 @@ kbd {
   background: #ffffff;
 }
 
+.btn-primary kbd {
+  color: inherit;
+  border-color: rgba(0, 0, 0, 0.28);
+}
+
 .btn[disabled] {
   opacity: 0.45;
   cursor: progress;

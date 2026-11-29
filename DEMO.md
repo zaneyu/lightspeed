@@ -2,6 +2,8 @@
 
 The laptop sits on the table, facing the judges, about 1–2 m away. If nobody touches it for 45 s, the guided demo plays on a loop by itself (`G` starts it at any time, and any key takes over).
 
+Choose **Start the guided demo** or press `G` from the start screen to start the tour in a simulated room without a camera.
+
 ## Before judging
 
 - [ ] Record a 60–90 s clip in good light (QuickTime → New Movie Recording, 720p), and put it in `public/clips/` as a fallback. Open it with `?video=clips/demo.mp4`; `M` still toggles mirror.
