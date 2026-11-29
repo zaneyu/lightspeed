@@ -40,6 +40,7 @@ npm run build       # typecheck + vite build -> dist/ (~100 MB, includes model)
 ## Conventions that must stay consistent
 
 1. **`k` means "frames ago".** `k = 0` is the newest frame, in layer `head`. Layer = `(head - k) mod layers`.
+   Camera depth at colour-frame k is read from `max(k - L, 0)`, because it was stored later. L is the send→arrival EMA plus depth EMA group delay `(1-alpha)/alpha × acceptedDepthInterval`, divided by the video frame interval. The whole correction stays zero until two accepted samples; it resets on worker failure, clip wrap and reconnect. Stale epochs do not contribute. Test room and `?lag=0` use L=0. See #6 and the formula decision in #26.
 2. **Orientation.** Colour frames are uploaded with `UNPACK_FLIP_Y`, so `uv.y = 0` is the bottom. Depth maps are uploaded **top row first, not flipped**, and `depthAt()` samples at `1 - uv.y`. The worker output, `DepthCalibrator` and `SyntheticScene.depth` all produce top-row-first arrays.
 3. **Units.** Depth is in metres everywhere after `DepthCalibrator`. The worker emits relative disparity (bigger = nearer). Speeds are in m/s, and `invSpeed = 0` means real light.
 4. **Sign.** Radial velocity and `beta` are **positive when receding**. `wavelengthScale(beta) > 1` means redshift.

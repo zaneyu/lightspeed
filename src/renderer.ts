@@ -15,6 +15,7 @@ import { REST_INVERSE, type Vec3 } from './physics';
 export interface RenderParams {
   invSpeed: number; // 1 / c in s/m; 0 = real light
   frameDt: number; // seconds between buffered frames
+  depthLagFrames: number; // camera send/arrival + smoothing lag; scene and ?lag=0 use zero
   mode: 0 | 1 | 2; // 0 scene, 1 time map, 2 depth map
   doppler: boolean;
   colourGate: boolean; // opt-in candidate until the before/after visual check passes
@@ -97,6 +98,7 @@ uniform int uHead;                // layer holding the newest frame
 uniform int uCount;               // how many layers are filled (<= uLayers)
 uniform int uLayers;              // ring size
 uniform float uDt;                // seconds between stored frames
+uniform float uDepthLagFrames;
 uniform float uInvC;              // 1 / speed of light in s/m (0 = real light)
 uniform int uMode;                // 0 picture, 1 time map, 2 depth map
 uniform float uDoppler;           // 1 = apply Doppler colour
@@ -133,7 +135,7 @@ float layerOf(float k) {
 
 // Depth rows are uploaded top-first; frames were flipped on upload.
 float depthAt(vec2 uv, float k) {
-  return texture(uDepths, vec3(uv.x, 1.0 - uv.y, layerOf(k))).r * uDepthScale;
+  return texture(uDepths, vec3(uv.x, 1.0 - uv.y, layerOf(max(k - uDepthLagFrames, 0.0)))).r * uDepthScale;
 }
 
 vec3 toLinear(vec3 c);
@@ -526,6 +528,7 @@ export class Renderer {
     gl.uniform1i(this.u('uCount'), this.count);
     gl.uniform1i(this.u('uLayers'), this.spec.layers);
     gl.uniform1f(this.u('uDt'), p.frameDt);
+    gl.uniform1f(this.u('uDepthLagFrames'), p.depthLagFrames);
     gl.uniform1f(this.u('uInvC'), p.invSpeed);
     gl.uniform1i(this.u('uMode'), p.mode);
     gl.uniform1f(this.u('uDoppler'), p.doppler ? 1 : 0);

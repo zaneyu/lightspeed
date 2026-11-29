@@ -29,6 +29,7 @@ The 60-second table demo is in [DEMO.md](DEMO.md).
 | `?video=clips/demo.mp4` | Loop a locally served recording from `public/clips/` through the camera pipeline; mirror starts off, and `M` still toggles it |
 | `?fov=70` | Set the horizontal field of view used for face scaling |
 | `?upsample=0` | Disable the colour-guided depth upsample |
+| `?lag=0` | Disable camera depth/colour timing alignment for comparison; the test room always uses zero correction |
 | `?gate=1` | Try the experimental colour-change velocity gate (linear-RGB thresholds 0.10/0.25). Off by default; no visible benefit in the test-room review. `?gate=0` explicitly disables it |
 | `?depthw=308` | Depth-model input width, rounded to 14-pixel patches and clamped to 182–518; default 392. Camera stats show depth-worker ms (EMA; draw/readback plus inference) |
 
