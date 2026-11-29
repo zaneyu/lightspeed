@@ -37,6 +37,8 @@ Recorded video takes precedence over `?source=`. Its history and depth/noise sta
 
 `npm test` runs the physics unit tests. `npm run build` writes a static site to `dist/`.
 
+`npm run smoke` builds the site, serves it with Vite preview, and exercises the test room in headless Chromium with software WebGL. Install the browser once with `npx playwright install chromium`.
+
 ## Controls
 
 | Key | Action |
