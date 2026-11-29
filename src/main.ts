@@ -40,6 +40,7 @@ import { Flight } from './flight';
 import { ClapInput, clapCaption } from './clap';
 import { OutsideOrbit, type OutsideState } from './outside';
 import { SCENE_HFOV } from './synthetic';
+import { screenToUv, turboCss } from './time-map';
 
 // History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
 const BUFFER_SECONDS = 6;
@@ -79,6 +80,10 @@ const nearInput = $<HTMLInputElement>('near');
 const farInput = $<HTMLInputElement>('far');
 const autoScaleInput = $<HTMLInputElement>('auto-scale');
 const faceOut = $<HTMLElement>('face-out');
+const timeLegend = $<HTMLElement>('time-legend');
+const timeLegendMax = $<HTMLElement>('time-legend-max');
+const pointerDelay = $<HTMLElement>('pointer-delay');
+const timeLegendBar = document.querySelector<HTMLElement>('.time-legend-bar')!;
 
 /** Everything the UI controls; read by the render loop every frame. */
 const state = {
@@ -107,7 +112,40 @@ const state = {
   depthLagSeconds: 0,
   renderFps: 0,
   device: '',
+  imageAspect: 16 / 9,
 };
+
+let pointerDepth: Float32Array | null = null;
+let pointerDepthWidth = 0;
+let pointerDepthHeight = 0;
+let pointerMovedAt = -Infinity;
+
+const turboStops = Array.from({ length: 33 }, (_, i) => `${turboCss(i / 32)} ${i * (100 / 32)}%`).join(', ');
+timeLegendBar.style.background = `linear-gradient(90deg, ${turboStops})`;
+function updateTimeMapUi(now = performance.now()): void {
+  const timeMapSeconds = Math.min(LAYERS * state.frameDt, Math.max(0.5, lightDelay(state.farMetres, state.speed)));
+  timeLegendMax.textContent = `${timeMapSeconds.toFixed(1)} s`;
+  const showLegend = state.mode === 1 && !tour.running;
+  timeLegend.hidden = !showLegend;
+  pointerDelay.hidden = !showLegend || now - pointerMovedAt >= 2000;
+}
+
+view.addEventListener('pointermove', event => {
+  pointerMovedAt = performance.now();
+  if (state.mode !== 1 || tour.running || !pointerDepth || !pointerDepthWidth || !pointerDepthHeight) {
+    pointerDelay.hidden = true;
+    return;
+  }
+  const rect = view.getBoundingClientRect();
+  const { u, v } = screenToUv(event.clientX - rect.left, event.clientY - rect.top,
+    { width: rect.width, height: rect.height }, state.imageAspect, state.mirror);
+  const x = Math.min(pointerDepthWidth - 1, Math.max(0, Math.floor(u * pointerDepthWidth)));
+  const y = Math.min(pointerDepthHeight - 1, Math.max(0, Math.floor(v * pointerDepthHeight)));
+  const metres = pointerDepth[y * pointerDepthWidth + x] * (state.source === 'camera' ? state.scale : 1);
+  const seconds = lightDelay(metres, state.speed);
+  pointerDelay.textContent = `≈${seconds.toFixed(1)} s ago (${metres.toFixed(1)} m)`;
+  pointerDelay.hidden = false;
+});
 
 let renderer: Renderer | null = null;
 const flight = new Flight();
@@ -220,6 +258,7 @@ function setToggle(name: string, on: boolean): void {
     state.mode = on ? (name === 'timemap' ? 1 : 2) : 0;
     const other = name === 'timemap' ? 'depth' : 'timemap';
     document.querySelector(`[data-toggle="${other}"]`)?.setAttribute('aria-pressed', 'false');
+    updateTimeMapUi();
   }
 }
 
@@ -464,6 +503,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
   depthWarmup.reset();
 
   const aspect = video.videoHeight / video.videoWidth;
+  state.imageAspect = video.videoWidth / video.videoHeight;
   const depthWidth = depthInputWidth(params.get('depthw'));
   const depthHeight = Math.max(14, Math.round((depthWidth * aspect) / 14) * 14);
   const spec = {
@@ -475,6 +515,9 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
   };
 
   const depthMetres = new Float32Array(depthWidth * depthHeight).fill(state.near);
+  pointerDepth = depthMetres;
+  pointerDepthWidth = depthWidth;
+  pointerDepthHeight = depthHeight;
   const scratch = new Float32Array(depthWidth * depthHeight);
   const depthHalf = new Uint16Array(depthWidth * depthHeight).fill(toHalf(state.near));
   let calibrator = new DepthCalibrator(0.05); // slow: alignAffine already handles frame-to-frame flicker
@@ -572,6 +615,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
     calibrator = new DepthCalibrator(0.05);
     steadyDisparity.fill(0);
     depthMetres.fill(state.near);
+    pointerDelay.hidden = true;
     depthHalf.fill(toHalf(state.near));
     noiseMap.fill(0);
     noiseHalf.fill(0);
@@ -667,6 +711,9 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
 /** Test-room source: a ray-traced room with exact depth, rendered in a worker on a fixed 30 fps simulation clock. */
 function startScene(): void {
   const [fw, fh, dw, dh] = [480, 270, 192, 108];
+  state.imageAspect = fw / fh;
+  pointerDepthWidth = dw;
+  pointerDepthHeight = dh;
   const graphics = recoveringRenderer({ frameWidth: 640, frameHeight: 360, depthWidth: dw, depthHeight: dh, layers: LAYERS });
   state.mirror = false;
   setToggle('mirror', false);
@@ -681,6 +728,7 @@ function startScene(): void {
   let lastAt = 0;
   worker.onmessage = (e: MessageEvent<SceneOut>) => {
     const { bitmap, depth } = e.data;
+    pointerDepth = depth;
     toHalfArray(depth, depthHalf);
     graphics.current?.pushFrame(bitmap, depthHalf);
     bitmap.close();
@@ -700,6 +748,7 @@ let lastFrame = performance.now();
 let lastStats = 0;
 let lastFaceDelayAt = -Infinity;
 function loop(now: number): void {
+  updateTimeMapUi(now);
   if (!state.clap || now >= clapCaptionUntil) clapCaptionEl.hidden = true;
   const dt = now - lastFrame;
   lastFrame = now;

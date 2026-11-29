@@ -32,6 +32,13 @@
         <p id="clap-caption" class="clap-caption" aria-live="polite" hidden></p>
       </section>
 
+      <section id="time-legend" class="time-legend" aria-label="Time map age scale" hidden>
+        <p class="time-legend-title">Light travel delay</p>
+        <div class="time-legend-bar" aria-hidden="true"></div>
+        <div class="time-legend-labels"><span>0 s</span><span id="time-legend-max"></span></div>
+      </section>
+      <p id="pointer-delay" class="pointer-delay" aria-live="polite" hidden></p>
+
       <section class="dial" aria-label="Speed of light">
         <input id="dial" class="dial-input" type="range" min="0" max="1" step="0.001" aria-label="Speed of light" />
         <div id="presets" class="presets"></div>
