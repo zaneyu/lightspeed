@@ -175,6 +175,34 @@ kbd {
   max-width: min(90vw, 1100px);
 }
 
+.time-legend {
+  position: absolute;
+  top: 16px;
+  left: max(var(--space-5), 4vw);
+  width: min(260px, 32vw);
+  color: var(--ink);
+  text-shadow: 0 1px 5px #000;
+  font-size: 13px;
+}
+.time-legend-title { margin: 0 0 5px; }
+.time-legend-bar { height: 12px; border-radius: 2px; }
+.time-legend-labels { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.pointer-delay {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.hud.touring .time-legend,
+.hud.touring .pointer-delay { display: none; }
+
 .speed {
   margin: 0;
   display: flex;
