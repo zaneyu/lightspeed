@@ -35,32 +35,37 @@ The 60-second table demo is in [DEMO.md](DEMO.md).
 
 Recorded video takes precedence over `?source=`. Its history and depth/noise state reset at each loop seam, so the horizon refills rather than joining the end of the recording to its beginning. Clips stay local and are not committed to the repo.
 
-`npm test` runs the physics unit tests. `npm run build` writes a static site to `dist/`.
+`npm test` runs the unit tests. `npm run build` writes a static site to `dist/`.
 
-`npm run smoke` builds the site, serves it with Vite preview, and exercises the test room in headless Chromium with software WebGL. Install the browser once with `npx playwright install chromium`.
+### How to check it works
+
+Run `npm run smoke`. PASS means it prints `Freeze pixels passed` and a `Smoke passed` line confirming the camera stage (depth online and freeze/unfreeze with `P`) and the guided tour stage (completed with 2 flashes), exits with code 0, and reports no shader, link, or uncaught browser errors. It builds the site, serves it with Vite preview on a free local port, and exercises the camera and test room in headless Chromium with software WebGL. It has no command-line options. Install Chromium once with `npx playwright install chromium`.
 
 ## Controls
 
 | Key | Action |
 | --- | --- |
-| `Space`, or click the picture | Fire a flash of slow light from the camera |
-| `A` | Clap to flash (off by default). Requests a microphone only when enabled; audio stays local and tracks stop when disabled |
-| `G` | Guided demo (about 55 s). It also starts by itself, on a loop, after 45 s with nobody touching the laptop |
-| `1`–`5` | Real light, Cheetah (30 m/s), Usain Bolt (10.4), Jogging (3), Walking (1.4) |
-| `←` `→` | Nudge the speed |
-| `D` | Doppler colour on/off |
-| `P` | Stop/resume the world; light already on its way keeps arriving |
-| `S` | Split screen: real light on the left, slow light on the right |
-| `T` | Time map: colour each pixel by how old its light is |
-| `Z` | Show the depth map |
-| `M` | Mirror |
-| `N` | Show now: outline the newest depth over the delayed picture |
-| `V` | Fly: start at 0.7 m/s forward; turning it off eases to rest over 1 s |
-| `O`, `Shift+O` | Outside view: 3D points, camera marker and outgoing flash shell. Drag to rotate; swing resumes after 5 s. Shift+O toggles a full-screen outside view. Flight stops while O is on and stays stopped on exit |
-| `I` `K` `J` `L` | While flying, accelerate forward/back/left/right at 0.5 m/s²; forward speed is capped at 0.6c, sideways at 0.35c |
-| `C` | Depth calibration: nearest thing, back of the room, and the face-based scale |
-| `F` | Full screen |
-| `H` | Hide the controls |
+| `Space`, click **Fire a flash**, or click the picture | Fire a flash of slow light from the camera |
+| `A`, click **Clap to flash** | Toggle clap to flash (off by default). Requests a microphone only when enabled; audio stays local and tracks stop when disabled |
+| `G`, click **Guided demo** | Start or stop the guided demo (about a minute). It also starts by itself, on a loop, after 45 s with nobody touching the laptop. During the tour, `Escape` stops it; other keys or clicks on another control take over |
+| `1`–`5`, click a speed preset | Real light, Cheetah (30 m/s), Usain Bolt (10.4), Jogging (3), Walking (1.4) |
+| `←` `→`, move the speed dial | Nudge the speed with the arrows; drag the dial to set it directly |
+| `D`, click **Doppler colour** | Toggle Doppler colour |
+| `P` | Stop or resume the scene. Stopping freezes new scene frames; near things stop first, while the far wall keeps moving for a few more seconds because its light is still on its way |
+| `S`, click **Compare with real light** | Split screen: real light on the left, slow light on the right |
+| `T`, click **Show how old each pixel is** | Show the time map. Its colour legend gives the age scale; move the pointer over a pixel to read its approximate light delay and depth |
+| `Z`, click **Show depth** | Show the depth map |
+| `M`, click **Mirror** | Toggle the mirrored view |
+| `N`, click **Show now** | Outline the newest depth over the delayed picture |
+| `V`, click **Fly** | Start flight at 0.7 m/s forward; turning it off eases to rest over 1 s |
+| `O`, click **Outside view** | Show the room as 3D points with a camera marker and outgoing flash shell. Drag to rotate; the view swings again after 5 s. Flight stops while outside view is on and stays stopped on exit |
+| `Shift+O` | Toggle a full-screen outside view |
+| `I` `K` `J` `L` | While flying, accelerate forward/back/left/right at 0.5 m/s²; forward speed is capped at 0.6c and sideways at 0.35c. They are ignored while outside view is active |
+| `C`, click **Calibrate depth** | Show depth calibration: nearest thing, back of the room, and face-based scale |
+| `F`, click **Full screen** | Toggle full screen |
+| `H`, click **Hide controls** | Hide or show the controls |
+
+The start-screen buttons choose the camera or test room. The calibration panel has near/far range sliders and a face-scale checkbox. In outside view, drag the point cloud to rotate it. In time-map mode, move the pointer over the image for the pixel delay readout.
 
 ## How it works
 

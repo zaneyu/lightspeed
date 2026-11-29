@@ -144,7 +144,7 @@ try {
   }
 
   function relevantErrors(errors) {
-    return errors.filter(message => /shader:|link:|Uncaught/i.test(message));
+    return errors.filter(message => /shader:|link:|Uncaught|page crashed|closed unexpectedly/i.test(message));
   }
 
   async function canvasBrightness(page) {

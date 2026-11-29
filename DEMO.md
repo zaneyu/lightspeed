@@ -26,27 +26,36 @@ The laptop sits on the table, facing the judges, about 1–2 m away. If nobody t
 ## The script (one person at the table)
 
 1. **Hook (5 s).** "We slowed the speed of light down to walking pace." Press `1` for real light, then `5`. Everything behind the judge drifts into the past.
-2. **The reveal (15 s).** "Every pixel shows the room as it was when its light set off. The far wall is three seconds ago; your face is half a second ago. Wave."
+2. **The reveal (10 s).** "Every pixel shows the room as it was when its light set off. The far wall is three seconds ago; your face is half a second ago. Wave."
    - Their hand reaches the screen before their arm.
    - Behind them, people walking past smear through time.
-3. **Doppler (15 s).** "Lean in quickly." They turn blue and brighter; leaning back, they turn red and dimmer.
+3. **Doppler (10 s).** "Lean in quickly." They turn blue and brighter; leaning back, they turn red and dimmer.
    - It has to be brisk: towards or away faster than ~0.3 m/s. Slow leans show nothing, and judges will think it's broken.
    - Pushing an open hand quickly towards the lens and back works well.
    - Waving side to side gives no colour, which is correct: the Doppler effect here is only for motion along the line of sight. "That's the real relativistic Doppler factor, √((1+β)/(1−β)), at a speed of light you could outrun."
-4. **The flash (10 s).** Press `Space`. "That's a camera flash at 1.4 m/s. Watch it crawl out across the room and come back." Then press `S` and flash again: the real-light half lights up instantly, the slow half sweeps.
-5. **Catch the photon (10 s).** Press `N` to show where things are now. A teammate stands 2 m back. The judge tries to high-five the teammate *on screen*. They can't: the teammate on screen is only where they were seconds ago. The white outline shows the present position.
-6. **Close (5 s).** Press `T`. "Blue is light from now, red set off seconds ago. You're always seeing the past; we made it big enough to see."
+4. **The flash (7 s).** Press `Space`. "That's a camera flash at 1.4 m/s. Watch it crawl out across the room and come back." Then press `S` and flash again: the real-light half lights up instantly, the slow half sweeps.
+5. **Catch the photon (6 s).** Press `N` to show where things are now. A teammate stands 2 m back. The judge tries to high-five the teammate *on screen*. They can't: the teammate on screen is only where they were seconds ago. The white outline shows the present position.
+6. **Read the delay (5 s).** Press `T`. Point at a pixel: the time-map legend shows the age scale and the pointer readout gives that spot's approximate delay and depth. "Blue is light from now. Red set off seconds ago."
+7. **Stop the world (5 s).** Press `P`. "The scene has stopped updating. Light already in flight still arrives, so the image keeps changing briefly, then settles." Press `P` again to resume.
+8. **Outside view (7 s).** Press `O` to show the room as 3D points and `Shift+O` for full screen. Drag to rotate; press `Space` to send a flash shell from the camera marker. "This reprojects the depth we captured; it cannot reveal surfaces the camera never saw." Press `O` to leave. Flight stops in this view and remains stopped after leaving.
+9. **Close (5 s).** "You're always seeing the past; we made it big enough to see."
+
+The timed beats total about 60 seconds, plus pauses for the flash and outside-view rotation.
 
 Optional flight beat: press `V`, then hold `I` or `L`. At walking-pace light, a stroll is relativistic: the room crowds ahead and shifts colour. `S` keeps the real-light half still. This is a traveller passing the laptop now, not a view from another position. Press `V` again to ease to rest.
 
 Optional hands-free flash: `A` enables clap to flash and asks for the microphone. A sharp clap fires the flash and explains the sound/light delay for four seconds. Nothing is recorded or sent online. In a noisy hall, leave it off. Press `A` again to stop the microphone.
 
-Optional geometry beat: `O` shows the room as 3D points, from the side. Press `Space` to send a visible shell of light from the camera marker. Drag to rotate; `Shift+O` toggles the full-screen outside view. Flight stops while this view is on and stays stopped when you leave it. Turn off outside view before leaving the demo unattended so the guided loop can start.
+The guided demo (`G`) lasts about a minute and cycles through real light, slow light, a wave, Doppler, a flash, flight and the time map. Press `Escape` to stop it; other keys or clicks on another control take over.
 
 ## Likely questions
 
 - **"Is the depth real?"** It's estimated by a neural network from one camera (Depth Anything V2), not measured. Your eyes set the scale: they're about 63 mm apart. Press `Z` to show the depth map.
 - **"Is the colour real physics?"** The Doppler factor and beaming are exact for the motion we measure. The spectrum is a sketch, though: we treat each pixel as three wavelengths, and fold shifts past the visible band back in rather than letting them go invisible.
+- **"Why did the fast hand double or break up?"** Each pixel finds its moment in the past with three refinement steps. A hand at about 1 m/s is moving at 0.7 of our slowed light speed, and three steps aren't enough to settle, so it can show up twice or break up. A full search of the history (issue #11) would fix it; we deferred it as too risky for the deadline.
+- **"What does P do?"** It stops capturing new scene frames. Near things stop first; the far wall keeps moving for a few more seconds, because its light is still on its way. Press `P` again to resume.
+- **"What does the time map show?"** Its legend maps colour to age; point at a pixel to see its approximate delay and depth. This readout hides after two seconds without pointer movement and during the guided tour.
+- **"What's the outside view?"** `O` reprojects captured points in 3D; drag to rotate and `Shift+O` toggles full screen. It has no newly exposed surfaces. Flight pauses while the view is active and remains stopped when you leave.
 - **"What's left out?"** Source motion is radial only. Fly adds traveller aberration and Doppler as they pass the laptop, but we cannot reconstruct the room from another position or outside the camera's view. Slow source movement, under about 0.3 m/s, shows no colour because of depth noise.
 - **"Does anything go online?"** No. The models, the runtime and the video all stay on this laptop.
 - **"What did AI do?"** Claude helped create the first version and now designs and reviews; Codex implements the changes and runs automated checks. Browser reviews are recorded in the PRs. Camera, lighting and phone measurements need humans.
