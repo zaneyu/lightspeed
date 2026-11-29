@@ -53,6 +53,7 @@ Recorded video takes precedence over `?source=`. Its history and depth/noise sta
 | `M` | Mirror |
 | `N` | Show now: outline the newest depth over the delayed picture |
 | `V` | Fly: start at 0.7 m/s forward; turning it off eases to rest over 1 s |
+| `O`, `Shift+O` | Outside view: 3D points, camera marker and outgoing flash shell. Drag to rotate; swing resumes after 5 s. Shift+O toggles a full-screen outside view. Flight stops while O is on and stays stopped on exit |
 | `I` `K` `J` `L` | While flying, accelerate forward/back/left/right at 0.5 m/s²; forward speed is capped at 0.6c, sideways at 0.35c |
 | `C` | Depth calibration: nearest thing, back of the room, and the face-based scale |
 | `F` | Full screen |
@@ -79,6 +80,7 @@ Recorded video takes precedence over `?source=`. Its history and depth/noise sta
   - The face sets the absolute scale, assuming 63 mm between the eyes (adults vary by about ±6%) and the webcam's field of view (`?fov=`). A turned head reads as further away.
   - The sliders set the shape, so "the back wall is 2.7 s in the past" is an estimate, good to perhaps 10–20%.
 - **Slow motion is hidden.** Movement towards or away from the camera slower than the dead zone (about 0.3 m/s in our tests) shows no Doppler colour, because the depth model's jitter is that large.
+- **Outside view reprojects visible points.** It uses the same estimated depth and delayed colour; newly exposed areas stay empty, and depth discontinuities are dropped rather than filled with invented surfaces.
 - **The colour is a sketch of the spectrum.** The Doppler factor is exact, but real spectra aren't three spikes. Shifts beyond the visible range are folded back into deep violet and deep red rather than going invisible, as they really would.
 - **Source motion is radial only.** We do not infer transverse source velocities or reconstruct a moving camera's position. Fly adds the traveller's aberration and Doppler at the camera's position; it cannot synthesize parallax or directions outside the recorded view.
 - **Prior art.** Depth-driven time-displacement effects exist in video editors (for example After Effects' Time Displacement). MIT Game Lab's *A Slower Speed of Light* is a game about a slowed speed of light. Lightspeed differs by doing it live, on a real camera feed, with a continuously variable *c* and Doppler colour from measured motion.

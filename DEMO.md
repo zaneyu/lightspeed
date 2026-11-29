@@ -41,6 +41,8 @@ Optional flight beat: press `V`, then hold `I` or `L`. At walking-pace light, a 
 
 Optional hands-free flash: `A` enables clap to flash and asks for the microphone. A sharp clap fires the flash and explains the sound/light delay for four seconds. Nothing is recorded or sent online. In a noisy hall, leave it off. Press `A` again to stop the microphone.
 
+Optional geometry beat: `O` shows the room as 3D points, from the side. Press `Space` to send a visible shell of light from the camera marker. Drag to rotate; `Shift+O` toggles the full-screen outside view. Flight stops while this view is on and stays stopped when you leave it. Turn off outside view before leaving the demo unattended so the guided loop can start.
+
 ## Likely questions
 
 - **"Is the depth real?"** It's estimated by a neural network from one camera (Depth Anything V2), not measured. Your eyes set the scale: they're about 63 mm apart. Press `Z` to show the depth map.

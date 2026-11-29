@@ -11,8 +11,11 @@
 // - The colour maths here is mirrored in physics.ts (dopplerShift, spectralRgb)
 //   so it can be unit-tested. Change both together.
 import { REST_INVERSE, type Vec3 } from './physics';
+import { HISTORY_GLSL } from './history-glsl';
+import { OutsidePass, type OutsideState } from './outside';
 
 export interface RenderParams {
+  outside: OutsideState | null;
   invSpeed: number; // 1 / c in s/m; 0 = real light
   frameDt: number; // seconds between buffered frames
   depthLagFrames: number; // camera send/arrival + smoothing lag; scene and ?lag=0 use zero
@@ -93,13 +96,6 @@ precision highp int;
 precision highp sampler2DArray;
 
 uniform sampler2DArray uFrames;   // RGBA8 colour history, one layer per frame
-uniform sampler2DArray uDepths;   // R16F depth history in metres, same layers
-uniform int uHead;                // layer holding the newest frame
-uniform int uCount;               // how many layers are filled (<= uLayers)
-uniform int uLayers;              // ring size
-uniform float uDt;                // seconds between stored frames
-uniform float uDepthLagFrames;
-uniform float uInvC;              // 1 / speed of light in s/m (0 = real light)
 uniform int uMode;                // 0 picture, 1 time map, 2 depth map
 uniform float uDoppler;           // 1 = apply Doppler colour
 uniform float uColourGate;        // 1 = suppress velocity across strong colour changes
@@ -115,7 +111,6 @@ uniform float uSplit;             // 1 = left half shows real light
 uniform float uTimeMapSeconds;    // delay at the top of the time-map colour scale
 uniform vec2 uDepthTexel;         // size of one depth-model texel in uv (before upsampling)
 uniform float uFlashAge;          // seconds since a flash left the camera (large = none)
-uniform float uDepthScale;        // applied at render time, so changing it never looks like motion
 uniform float uDeadZone;          // m/s of radial speed ignored as depth-model noise
 uniform sampler2D uNoise;         // per-pixel depth jitter (m/s at scale 1), top row first
 uniform vec3 uBoost;
@@ -124,19 +119,7 @@ uniform vec2 uTanHalf;            // half-FOV tangents after the displayed cover
 in vec2 vUv;
 out vec4 outColor;
 
-float gMaxK; // oldest available "frames ago" (uCount - 1)
-
-// Ring-buffer layer for the frame captured k frames before the newest.
-float layerOf(float k) {
-  int i = uHead - int(k + 0.5);
-  if (i < 0) i += uLayers;
-  return float(i);
-}
-
-// Depth rows are uploaded top-first; frames were flipped on upload.
-float depthAt(vec2 uv, float k) {
-  return texture(uDepths, vec3(uv.x, 1.0 - uv.y, layerOf(max(k - uDepthLagFrames, 0.0)))).r * uDepthScale;
-}
+${HISTORY_GLSL}
 
 vec3 toLinear(vec3 c);
 
@@ -236,18 +219,10 @@ void main() {
   if (uMirror > 0.5) uv.x = 1.0 - uv.x;
 
   gMaxK = float(max(uCount - 1, 0));
-  float framesPerMetre = invC / uDt;
-
-  // The light reaching us now left the object when it was at distance z,
-  // which depends on where it was then: iterate to the fixed point.
-  float z = depthAt(uv, 0.0);
-  float k = 0.0;
-  for (int i = 0; i < 3; i++) {
-    k = min(z * framesPerMetre, gMaxK);
-    z = depthAt(uv, k);
-  }
-  float wanted = z * framesPerMetre;
-  k = min(wanted, gMaxK);
+  vec3 hit = retardedAt(uv, invC);
+  float k = hit.x;
+  float wanted = hit.y;
+  float z = hit.z;
 
   float k0 = floor(k);
   vec3 c0 = texture(uFrames, vec3(uv, layerOf(k0))).rgb;
@@ -318,9 +293,9 @@ function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLSh
   return sh;
 }
 
-function program(gl: WebGL2RenderingContext, frag: string): WebGLProgram {
+function program(gl: WebGL2RenderingContext, frag: string, vert = VERT): WebGLProgram {
   const p = gl.createProgram()!;
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, VERT));
+  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vert));
   gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, frag));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`link: ${gl.getProgramInfoLog(p)}`);
@@ -346,6 +321,7 @@ export class Renderer {
   private blitProg: WebGLProgram;
   private mainProg: WebGLProgram;
   private upsampleProg: WebGLProgram | null = null;
+  private outside: OutsidePass | null = null;
   private src: WebGLTexture;
   private lowDepth: WebGLTexture | null = null;
   private noise: WebGLTexture;
@@ -506,13 +482,16 @@ export class Renderer {
       this.canvas.width = w;
       this.canvas.height = h;
     }
-    if (this.count === 0) return;
+    if (this.count === 0 || w < 1 || h < 1) return;
 
     // Cover the screen, cropping the video rather than letterboxing it.
     const screenAspect = w / h;
     const imageAspect = this.spec.frameWidth / this.spec.frameHeight;
     const scale = screenAspect > imageAspect ? [1, imageAspect / screenAspect] : [screenAspect / imageAspect, 1];
 
+    const outside = p.outside ? this.outside ??= new OutsidePass(gl, (vertex, fragment) => program(gl, fragment, vertex)) : null;
+    if (outside) outside.target(w, h);
+    else gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
     gl.useProgram(this.mainProg);
     gl.activeTexture(gl.TEXTURE0);
@@ -542,7 +521,8 @@ export class Renderer {
     gl.uniform1f(this.u('uVelFrames'), Math.max(2, Math.round(p.velocitySeconds / p.frameDt)));
     gl.uniform1f(this.u('uDepthScale'), p.depthScale);
     gl.uniform1f(this.u('uDeadZone'), p.deadZone);
-    gl.uniform3f(this.u('uBoost'), p.boost[0], p.boost[1], p.boost[2]);
+    const boost = p.outside ? [0, 0, 0] : p.boost;
+    gl.uniform3f(this.u('uBoost'), boost[0], boost[1], boost[2]);
     const tanX = Math.tan(p.hfovDegrees * Math.PI / 360);
     gl.uniform2f(this.u('uTanHalf'), tanX * scale[0], tanX / imageAspect * scale[1]);
     gl.uniform2f(this.u('uScale'), scale[0], scale[1]);
@@ -552,5 +532,13 @@ export class Renderer {
     gl.uniform2f(this.u('uDepthTexel'), 1 / this.spec.depthWidth, 1 / this.spec.depthHeight);
     gl.uniform1f(this.u('uFlashAge'), Number.isFinite(p.flashAge) ? p.flashAge : 1e6);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (outside) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.useProgram(this.blitProg);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, outside.texture);
+      gl.uniform1i(gl.getUniformLocation(this.blitProg, 'uSrc'), 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      outside.draw(p, this.head, this.count, this.spec.layers, this.depths, scale, imageAspect, dpr);
+    }
   }
 }
