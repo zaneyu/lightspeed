@@ -170,6 +170,11 @@ export function ringLayer(head: number, framesAgo: number, layers: number): numb
   return (((head - Math.round(framesAgo)) % layers) + layers) % layers;
 }
 
+/** Frame age of light still arriving after a freeze began F frames ago. */
+export function frozenFramesAgo(wanted: number, freezeFrames: number): number {
+  return Math.max(wanted - freezeFrames, 0);
+}
+
 /** How long light takes to cross `metres` at `speed` m/s. */
 export function lightDelay(metres: number, speed: number): number {
   return Number.isFinite(speed) ? metres / speed : 0;

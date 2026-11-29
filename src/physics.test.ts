@@ -21,6 +21,7 @@ import {
   aberrateInverse,
   boostDoppler,
   flightText,
+  frozenFramesAgo,
   type Vec3,
 } from './physics';
 
@@ -95,6 +96,12 @@ suite('Doppler', () => {
 });
 
 suite('helpers', () => {
+  it('moves frozen light toward the stopped frame and clamps at the freeze moment', () => {
+    expect(frozenFramesAgo(180, 30)).toBe(150);
+    expect(frozenFramesAgo(45, 45)).toBe(0);
+    expect(frozenFramesAgo(12, 30)).toBe(0);
+  });
+
   it('rounds and bounds requested model widths while keeping the default unchanged', () => {
     for (const value of [null, '', '  ', 'nope', 'Infinity']) expect(depthInputWidth(value)).toBe(392);
     for (const width of [182, 266, 308, 392, 518]) expect(depthInputWidth(String(width))).toBe(width);

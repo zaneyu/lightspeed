@@ -28,6 +28,7 @@ export interface RenderParams {
   mirror: boolean;
   timeMapSeconds: number; // delay shown as the top of the time-map colour scale
   flashAge: number; // seconds since the flash left the camera (Infinity = no flash)
+  freezeFrames: number; // frames elapsed since P stopped history capture (0 = live)
   depthScale: number; // multiplies every stored depth at render time (face auto-scale; 1 = as stored)
   velocitySeconds: number; // time span of the depth difference that gives radial velocity
   deadZone: number; // radial speeds below this (m/s) count as depth-model noise
@@ -110,6 +111,7 @@ uniform vec2 uScale;              // cover-fit crop of the picture
 uniform float uMirror;            // 1 = flip horizontally (selfie view)
 uniform float uSplit;             // 1 = left half shows real light
 uniform float uTimeMapSeconds;    // delay at the top of the time-map colour scale
+uniform float uFreezeFrames;
 uniform vec2 uDepthTexel;         // size of one depth-model texel in uv (before upsampling)
 uniform float uFlashAge;          // seconds since a flash left the camera (large = none)
 uniform float uDeadZone;          // m/s of radial speed ignored as depth-model noise
@@ -221,9 +223,10 @@ void main() {
 
   gMaxK = float(max(uCount - 1, 0));
   vec3 hit = retardedAt(uv, invC);
-  float k = hit.x;
   float wanted = hit.y;
-  float z = hit.z;
+  float frozenAge = max(wanted - uFreezeFrames, 0.0);
+  float k = min(frozenAge, gMaxK);
+  float z = depthAt(uv, k);
 
   float k0 = floor(k);
   vec3 c0 = texture(uFrames, vec3(uv, layerOf(k0))).rgb;
@@ -233,7 +236,8 @@ void main() {
   // Doppler: split the colour into three primaries, shift each primary's
   // wavelength by s, and recombine. At rest (s = 1) this is the identity.
   if (uDoppler > 0.5 && invC > 0.0) {
-    float beta = clamp(radialVelocity(uv, k) * invC, -0.95, 0.95);
+    float velocity = wanted - uFreezeFrames <= 0.0 ? 0.0 : radialVelocity(uv, k);
+    float beta = clamp(velocity * invC, -0.95, 0.95);
     float s = sqrt((1.0 + beta) / (1.0 - beta)) / boostFrequency;
     vec3 weights = uRestInv * lin;
     mat3 shifted = mat3(spectral(600.0 * s), spectral(545.0 * s), spectral(450.0 * s));
@@ -256,7 +260,7 @@ void main() {
   }
 
   // Light older than our recording hasn't been captured: show it faded.
-  if (wanted > gMaxK + 0.5) {
+  if (frozenAge > gMaxK + 0.5) {
     float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
     lin = mix(vec3(luma), lin, 0.3) * 0.45;
   }
@@ -532,6 +536,7 @@ export class Renderer {
     gl.uniform1f(this.u('uTimeMapSeconds'), p.timeMapSeconds);
     gl.uniform2f(this.u('uDepthTexel'), 1 / this.spec.depthWidth, 1 / this.spec.depthHeight);
     gl.uniform1f(this.u('uFlashAge'), Number.isFinite(p.flashAge) ? p.flashAge : 1e6);
+    gl.uniform1f(this.u('uFreezeFrames'), p.freezeFrames);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (outside) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
