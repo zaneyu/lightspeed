@@ -1,37 +1,41 @@
 export interface ClapState {
   history: readonly (readonly [number, number])[];
   lastAt: number;
-  lastRms: number;
-  risingAt: number | null;
+  analysedAt: number;
+  quietAt: number;
   lastTriggerAt: number;
 }
 
 export function initialClapState(): ClapState {
-  return { history: [], lastAt: -Infinity, lastRms: 0, risingAt: null, lastTriggerAt: -Infinity };
+  return { history: [], lastAt: -Infinity, analysedAt: -Infinity, quietAt: -Infinity, lastTriggerAt: -Infinity };
 }
 
 /** Pure onset detector: five-second background median, 30ms rise, 1.5s refractory. */
-export function detectClap(state: ClapState, samples: Float32Array, at: number): { state: ClapState; triggered: boolean } {
-  if (!samples.length || !Number.isFinite(at) || at <= state.lastAt) return { state, triggered: false };
-  let power = 0;
-  for (const value of samples) power += value * value;
-  const rms = Math.sqrt(power / samples.length);
+export function detectClap(state: ClapState, samples: Float32Array, at: number, sampleRate = 48000): { state: ClapState; triggered: boolean } {
+  if (samples.length < 4 || samples.length % 4 || !Number.isFinite(at) || at <= state.lastAt
+    || !Number.isFinite(sampleRate) || sampleRate <= 0) return { state, triggered: false };
+  const width = samples.length / 4;
+  const power = [0, 0, 0, 0];
+  for (let i = 0; i < samples.length; i++) power[Math.floor(i / width)] += samples[i] * samples[i];
+  const rms = Math.sqrt(power.reduce((sum, value) => sum + value, 0) / samples.length);
   if (!Number.isFinite(rms)) return { state, triggered: false };
   const history = state.history.filter(([time]) => time >= at - 5000);
   const sorted = history.map(([, value]) => value).sort((a, b) => a - b);
-  const background = sorted.length ? sorted[Math.floor(sorted.length / 2)] : rms;
+  const levels = power.map(value => Math.sqrt(value / width));
+  const background = sorted.length ? sorted[Math.floor(sorted.length / 2)] : levels[0];
   const onsetFloor = Math.max(0.01, 2 * background);
-  let risingAt = state.risingAt;
-  const gap = at - state.lastAt;
-  if (rms <= onsetFloor || gap > 30) risingAt = null;
-  else if (risingAt === null && state.lastRms <= onsetFloor) {
-    const fraction = (onsetFloor - state.lastRms) / (rms - state.lastRms);
-    risingAt = state.lastAt + gap * Math.min(1, Math.max(0, fraction));
+  let quietAt = state.quietAt, analysedAt = state.analysedAt, onset = false;
+  const windowMs = 1000 * width / sampleRate;
+  for (let i = 0; i < 4; i++) {
+    const time = at - (3.5 - i) * windowMs;
+    if (time <= analysedAt) continue; // overlapping buffers must not move time backwards
+    if (levels[i] <= onsetFloor) quietAt = time;
+    else if (levels[i] > 0.04 && levels[i] > 6 * background && time - quietAt <= 30) onset = true;
+    analysedAt = time;
   }
-  const triggered = risingAt !== null && at - risingAt <= 30 && rms > 0.04 && rms > 6 * background
-    && at - state.lastTriggerAt >= 1500;
-  return { triggered, state: { history: [...history, [at, rms]], lastAt: at, lastRms: rms,
-    risingAt: triggered ? null : risingAt, lastTriggerAt: triggered ? at : state.lastTriggerAt } };
+  const triggered = onset && at - state.lastTriggerAt >= 1500;
+  return { triggered, state: { history: [...history, [at, rms]], lastAt: at, analysedAt, quietAt,
+    lastTriggerAt: triggered ? at : state.lastTriggerAt } };
 }
 
 export function clapCaption(metres: number, speed: number): string | null {
@@ -89,14 +93,14 @@ export class ClapInput {
       }, { once: true });
       const source = this.source = context.createMediaStreamSource(stream);
       const analyser = context.createAnalyser();
-      analyser.fftSize = 512;
+      analyser.fftSize = 2048;
       analyser.smoothingTimeConstant = 0;
       source.connect(analyser); // No destination: nothing is played back or recorded.
       const samples = new Float32Array(analyser.fftSize);
       const tick: FrameRequestCallback = at => {
         if (generation !== this.generation) return;
         analyser.getFloatTimeDomainData(samples);
-        const next = detectClap(this.detector, samples, at);
+        const next = detectClap(this.detector, samples, at, context.sampleRate);
         this.detector = next.state;
         if (next.triggered) this.trigger();
         if (generation === this.generation) this.frame = this.audio.requestFrame(tick);

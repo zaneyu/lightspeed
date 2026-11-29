@@ -1,15 +1,19 @@
 import { expect, it, vi } from 'vitest';
 import { ClapInput, clapCaption, detectClap, initialClapState, type ClapAudio } from './clap';
 
-function wave(amplitude: number): Float32Array {
-  return Float32Array.from({ length: 512 }, (_, i) => amplitude * Math.sin(i * Math.PI / 8));
+function wave(amplitude: number | ((i: number) => number)): Float32Array {
+  return Float32Array.from({ length: 2048 }, (_, i) => (typeof amplitude === 'number' ? amplitude : amplitude(i)) * Math.sin(i * Math.PI / 8));
+}
+
+function burst(window = 3): Float32Array {
+  return wave(i => Math.floor(i / 512) === window ? 0.8 : 0.005);
 }
 
 it('detects a sharp waveform onset and enforces the full 1.5 second refractory period', () => {
   let state = initialClapState();
   const events: number[] = [];
   for (let at = 0; at <= 2048; at += 16) {
-    const next = detectClap(state, wave([512, 2000, 2048].includes(at) ? 0.8 : 0.005), at);
+    const next = detectClap(state, [512, 2000, 2048].includes(at) ? burst() : wave(0.005), at);
     state = next.state;
     if (next.triggered) events.push(at);
   }
@@ -20,7 +24,7 @@ it('does not trigger on steady hall noise or a rise that takes longer than 30ms'
   for (const slowRise of [false, true]) {
     let state = initialClapState();
     for (let at = 0; at <= 6000; at += 16) {
-      const amplitude = slowRise ? 0.005 + Math.min(0.6, Math.max(0, at - 500) * 0.0012) : 0.12 + 0.01 * Math.sin(at / 100);
+      const amplitude = slowRise ? (i: number) => 0.005 + Math.min(0.6, Math.max(0, at - (2048 - i) / 48 - 500) * 0.0012) : 0.12 + 0.01 * Math.sin(at / 100);
       const next = detectClap(state, wave(amplitude), at);
       expect(next.triggered).toBe(false);
       state = next.state;
@@ -29,9 +33,18 @@ it('does not trigger on steady hall noise or a rise that takes longer than 30ms'
   }
 });
 
-it('ignores invalid samples and does not infer a rapid onset across a long frame gap', () => {
+it.each([40, 50])('detects peaks anywhere in the buffer after a %ims frame gap', gap => {
+  for (let window = 0; window < 4; window++) {
+    let state = initialClapState();
+    const ticks = gap === 40 ? [0, 40, 80, 120] : [0, 16, 32, 48];
+    for (const at of ticks) state = detectClap(state, wave(0.005), at).state;
+    expect(detectClap(state, burst(window), ticks[3] + gap).triggered).toBe(true);
+  }
+});
+
+it('ignores invalid samples and does not mistake a uniformly loud buffer for an onset', () => {
   const state = detectClap(initialClapState(), wave(0.005), 100).state;
-  for (const [samples, at] of [[wave(1), 100], [wave(1), NaN], [new Float32Array(), 116], [new Float32Array([NaN]), 116]] as const) {
+  for (const [samples, at] of [[wave(1), 100], [wave(1), NaN], [new Float32Array(), 116], [wave(NaN), 116]] as const) {
     expect(detectClap(state, samples, at)).toEqual({ state, triggered: false });
   }
   expect(detectClap(state, wave(0.8), 200).triggered).toBe(false);
@@ -51,7 +64,7 @@ function device() {
   const track = { stop, addEventListener: vi.fn() };
   const stream = { getTracks: () => [track] } as unknown as MediaStream;
   const source = { connect: vi.fn(), disconnect: vi.fn() };
-  const context = { resume: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined),
+  const context = { sampleRate: 48000, resume: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined),
     createMediaStreamSource: vi.fn(() => source), createAnalyser: () => ({ fftSize: 512, smoothingTimeConstant: 0, getFloatTimeDomainData: vi.fn() }) };
   const audio = { getStream: vi.fn().mockResolvedValue(stream), context: vi.fn(() => context),
     requestFrame: vi.fn(() => 7), cancelFrame: vi.fn() };
