@@ -42,6 +42,7 @@ Recorded video takes precedence over `?source=`. Its history and depth/noise sta
 | Key | Action |
 | --- | --- |
 | `Space`, or click the picture | Fire a flash of slow light from the camera |
+| `A` | Clap to flash (off by default). Requests a microphone only when enabled; audio stays local and tracks stop when disabled |
 | `G` | Guided demo (about 55 s). It also starts by itself, on a loop, after 45 s with nobody touching the laptop |
 | `1`–`5` | Real light, Cheetah (30 m/s), Usain Bolt (10.4), Jogging (3), Walking (1.4) |
 | `←` `→` | Nudge the speed |

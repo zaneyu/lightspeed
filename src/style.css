@@ -224,6 +224,14 @@ kbd {
   text-shadow: 0 1px 12px rgba(0, 0, 0, 0.8);
 }
 
+.clap-caption {
+  max-width: 44ch;
+  margin: var(--space-2) 0 0;
+  font-size: clamp(18px, 1.7vw, 24px);
+  line-height: 1.35;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.8);
+}
+
 .dial {
   position: absolute;
   left: max(var(--space-5), 4vw);
@@ -307,6 +315,8 @@ kbd {
 }
 
 .toggles {
+  max-height: calc(100dvh - 2 * var(--space-4));
+  overflow-y: auto;
   position: absolute;
   top: var(--space-4);
   right: var(--space-4);
