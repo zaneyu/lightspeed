@@ -39,7 +39,7 @@ Recorded video takes precedence over `?source=`. Its history and depth/noise sta
 
 ### How to check it works
 
-Run `npm run smoke`. PASS means it prints `Freeze pixels passed` and `Smoke passed`, exits with code 0, and reports no shader, link, or uncaught browser errors. It builds the site, serves it with Vite preview at `127.0.0.1:4176`, and exercises the test room in headless Chromium with software WebGL. It has no command-line options. Install Chromium once with `npx playwright install chromium`.
+Run `npm run smoke`. PASS means it prints `Freeze pixels passed` and a `Smoke passed` line confirming the camera stage (depth online and freeze/unfreeze with `P`) and the guided tour stage (completed with 2 flashes), exits with code 0, and reports no shader, link, or uncaught browser errors. It builds the site, serves it with Vite preview on a free local port, and exercises the camera and test room in headless Chromium with software WebGL. It has no command-line options. Install Chromium once with `npx playwright install chromium`.
 
 ## Controls
 
@@ -47,11 +47,11 @@ Run `npm run smoke`. PASS means it prints `Freeze pixels passed` and `Smoke pass
 | --- | --- |
 | `Space`, click **Fire a flash**, or click the picture | Fire a flash of slow light from the camera |
 | `A`, click **Clap to flash** | Toggle clap to flash (off by default). Requests a microphone only when enabled; audio stays local and tracks stop when disabled |
-| `G`, click **Guided demo** | Start or stop the guided demo (about 55 s). It also starts by itself, on a loop, after 45 s with nobody touching the laptop. During the tour, `Escape` stops it; other keys or clicks on another control take over |
+| `G`, click **Guided demo** | Start or stop the guided demo (about a minute). It also starts by itself, on a loop, after 45 s with nobody touching the laptop. During the tour, `Escape` stops it; other keys or clicks on another control take over |
 | `1`–`5`, click a speed preset | Real light, Cheetah (30 m/s), Usain Bolt (10.4), Jogging (3), Walking (1.4) |
 | `←` `→`, move the speed dial | Nudge the speed with the arrows; drag the dial to set it directly |
 | `D`, click **Doppler colour** | Toggle Doppler colour |
-| `P` | Stop or resume the scene. Stopping freezes new scene frames; light already in flight keeps arriving, so the image continues changing briefly |
+| `P` | Stop or resume the scene. Stopping freezes new scene frames; near things stop first, while the far wall keeps moving for a few more seconds because its light is still on its way |
 | `S`, click **Compare with real light** | Split screen: real light on the left, slow light on the right |
 | `T`, click **Show how old each pixel is** | Show the time map. Its colour legend gives the age scale; move the pointer over a pixel to read its approximate light delay and depth |
 | `Z`, click **Show depth** | Show the depth map |

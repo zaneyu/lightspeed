@@ -46,14 +46,14 @@ Optional flight beat: press `V`, then hold `I` or `L`. At walking-pace light, a 
 
 Optional hands-free flash: `A` enables clap to flash and asks for the microphone. A sharp clap fires the flash and explains the sound/light delay for four seconds. Nothing is recorded or sent online. In a noisy hall, leave it off. Press `A` again to stop the microphone.
 
-The guided demo (`G`) lasts about 55 seconds and cycles through real light, slow light, a wave, Doppler, a flash, flight and the time map. Press `Escape` to stop it; other keys or clicks on another control take over.
+The guided demo (`G`) lasts about a minute and cycles through real light, slow light, a wave, Doppler, a flash, flight and the time map. Press `Escape` to stop it; other keys or clicks on another control take over.
 
 ## Likely questions
 
 - **"Is the depth real?"** It's estimated by a neural network from one camera (Depth Anything V2), not measured. Your eyes set the scale: they're about 63 mm apart. Press `Z` to show the depth map.
 - **"Is the colour real physics?"** The Doppler factor and beaming are exact for the motion we measure. The spectrum is a sketch, though: we treat each pixel as three wavelengths, and fold shifts past the visible band back in rather than letting them go invisible.
-- **"Why did the fast hand double or disappear?"** At β around 0.7, depth noise can make the three-iteration retarded-time solve select the wrong history, so a fast hand can appear twice or vanish. The first-root march that would address this is deferred as issue #11.
-- **"What does P do?"** It stops capturing new scene frames. Light already in flight continues arriving, so the picture changes briefly before it settles; press `P` again to resume.
+- **"Why did the fast hand double or break up?"** Each pixel finds its moment in the past with three refinement steps. A hand at about 1 m/s is moving at 0.7 of our slowed light speed, and three steps aren't enough to settle, so it can show up twice or break up. A full search of the history (issue #11) would fix it; we deferred it as too risky for the deadline.
+- **"What does P do?"** It stops capturing new scene frames. Near things stop first; the far wall keeps moving for a few more seconds, because its light is still on its way. Press `P` again to resume.
 - **"What does the time map show?"** Its legend maps colour to age; point at a pixel to see its approximate delay and depth. This readout hides after two seconds without pointer movement and during the guided tour.
 - **"What's the outside view?"** `O` reprojects captured points in 3D; drag to rotate and `Shift+O` toggles full screen. It has no newly exposed surfaces. Flight pauses while the view is active and remains stopped when you leave.
 - **"What's left out?"** Source motion is radial only. Fly adds traveller aberration and Doppler as they pass the laptop, but we cannot reconstruct the room from another position or outside the camera's view. Slow source movement, under about 0.3 m/s, shows no colour because of depth noise.
