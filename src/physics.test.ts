@@ -102,20 +102,20 @@ suite('helpers', () => {
     const beta = -0.7;
     const z0 = 5;
     const depthAt = (k: number) => z0 - beta * k / (invSpeed / frameDt);
-    const freezeFrames = 30;
+    const freezeFrames = 1350;
     const expected = (z0 * invSpeed / frameDt - freezeFrames) / (1 + beta);
     const actual = frozenFramesAgo(depthAt, invSpeed, frameDt, freezeFrames);
     // Three shader iterations contract the initial error by |beta|^3.
     const tolerance = Math.abs(expected) * Math.pow(Math.abs(beta), 3);
     expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance);
-    const legacy = Math.max(z0 * invSpeed / frameDt - freezeFrames, 0);
-    expect(Math.abs(legacy - expected)).toBeGreaterThan(tolerance);
     let liveZ = depthAt(0);
     let liveK = 0;
     for (let i = 0; i < 3; i++) {
       liveK = liveZ * invSpeed / frameDt;
       liveZ = depthAt(liveK);
     }
+    const legacy = liveZ * invSpeed / frameDt - freezeFrames;
+    expect(Math.abs(legacy - expected)).toBeGreaterThan(tolerance);
     expect(frozenFramesAgo(depthAt, invSpeed, frameDt, 0)).toBeCloseTo(liveZ * invSpeed / frameDt, 8);
   });
 
