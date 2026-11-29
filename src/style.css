@@ -232,6 +232,23 @@ kbd {
   text-shadow: 0 1px 12px rgba(0, 0, 0, 0.8);
 }
 
+.outside-view {
+  z-index: 1;
+  position: absolute; right: var(--space-4); bottom: 140px;
+  width: 40%; aspect-ratio: 16 / 9; max-height: 40dvh;
+  border: 1px solid var(--hairline); touch-action: none; cursor: grab;
+}
+.outside-view.full { inset: 0; width: 100%; height: 100%; max-height: none; aspect-ratio: auto; }
+.outside-view p {
+  position: absolute; left: 6px; bottom: 6px; margin: 0; padding: 4px 6px;
+  max-width: calc(100% - 12px); font-size: clamp(12px, 1.2vw, 18px); background: var(--panel); pointer-events: none;
+}
+.hud.outside-active .toggles { max-height: max(88px, calc(100dvh - 160px - min(40dvh, 22.5vw))); overflow-y: auto; }
+.hud.outside-full .toggles { max-height: calc(100dvh - 32px); }
+.hud.outside-active > :not(.scrim):not(.outside-view) { z-index: 2; }
+.hud.outside-active:not(.outside-full) .readout { max-width: calc(60vw - max(var(--space-5), 4vw) - 2 * var(--space-4)); }
+.hud.outside-active .stats { top: var(--space-4); left: var(--space-4); right: auto; bottom: auto; text-align: left; }
+
 .dial {
   position: absolute;
   left: max(var(--space-5), 4vw);

@@ -38,6 +38,8 @@ import { DepthWarmup } from './depth-warmup';
 import { DepthLag, depthLagFrames } from './depth-lag';
 import { Flight } from './flight';
 import { ClapInput, clapCaption } from './clap';
+import { OutsideOrbit, type OutsideState } from './outside';
+import { SCENE_HFOV } from './synthetic';
 
 // History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
 const BUFFER_SECONDS = 6;
@@ -68,6 +70,7 @@ const captionEl = $<HTMLElement>('caption');
 const faceDelayEl = $<HTMLElement>('face-delay');
 const flightEl = $<HTMLElement>('flight-readout');
 const clapCaptionEl = $<HTMLElement>('clap-caption');
+const outsideEl = $<HTMLElement>('outside-view');
 const statsEl = $<HTMLElement>('stats');
 const statusEl = $<HTMLElement>('status');
 const presetsEl = $<HTMLElement>('presets');
@@ -89,6 +92,9 @@ const state = {
   doppler: true,
   ghost: false,
   clap: false,
+  outside: false,
+  outsideFull: false,
+  medianDepth: 3,
   split: false,
   mode: 0 as RenderParams['mode'],
   mirror: true,
@@ -106,6 +112,32 @@ const state = {
 let renderer: Renderer | null = null;
 const flight = new Flight();
 const flightKeys = new Set<string>();
+const outsideOrbit = new OutsideOrbit();
+let lastOutsideDepthAt = -Infinity;
+let outsideDrag: { id: number; x: number; y: number } | null = null;
+outsideEl.addEventListener('pointerdown', event => {
+  event.preventDefault(); outsideOrbit.begin(performance.now());
+  outsideDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  outsideEl.setPointerCapture(event.pointerId);
+});
+outsideEl.addEventListener('pointermove', event => {
+  if (!outsideDrag || outsideDrag.id !== event.pointerId) return;
+  outsideOrbit.drag(event.clientX - outsideDrag.x, event.clientY - outsideDrag.y, performance.now());
+  outsideDrag.x = event.clientX; outsideDrag.y = event.clientY;
+});
+for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) outsideEl.addEventListener(name, () => { outsideDrag = null; });
+
+function outsideView(now: number): OutsideState | null {
+  if (!state.outside) return null;
+  const rect = outsideEl.getBoundingClientRect(), canvas = view.getBoundingClientRect();
+  return { ...outsideOrbit.angles(now), focus: state.medianDepth, rect: [(rect.left - canvas.left) / canvas.width,
+    (canvas.bottom - rect.bottom) / canvas.height, rect.width / canvas.width, rect.height / canvas.height] };
+}
+function noteOutsideDepth(depth: Float32Array, now: number): void {
+  if (state.outside && now - lastOutsideDepthAt >= 500) {
+    state.medianDepth = quantile(depth, 0.5) * state.scale; lastOutsideDepthAt = now;
+  }
+}
 const depthWarmup = new DepthWarmup();
 let graphicsStatus = '';
 let cameraLost = false;
@@ -159,6 +191,7 @@ dial.addEventListener('input', () => setSpeed(sliderToSpeed(Number(dial.value)))
 
 /** Toggles are <button data-toggle aria-pressed>. Time map and depth map are mutually exclusive. */
 function setToggle(name: string, on: boolean): void {
+  if (name === 'fly' && state.outside) return;
   const btn = document.querySelector<HTMLButtonElement>(`[data-toggle="${name}"]`);
   btn?.setAttribute('aria-pressed', String(on));
   if (name === 'doppler') state.doppler = on;
@@ -168,6 +201,18 @@ function setToggle(name: string, on: boolean): void {
     state.clap = on;
     if (!on) clapCaptionEl.hidden = true;
     void clapInput.setEnabled(on);
+  }
+  if (name === 'outside') {
+    state.outside = on;
+    if (!on) { state.outsideFull = false; outsideDrag = null; }
+    else { flight.command(0, performance.now()); flightKeys.clear(); }
+    const fly = document.querySelector<HTMLButtonElement>('[data-toggle="fly"]')!;
+    fly.disabled = on;
+    if (on) fly.setAttribute('aria-pressed', 'false');
+    outsideEl.hidden = !on;
+    outsideEl.classList.toggle('full', state.outsideFull);
+    hud.classList.toggle('outside-active', on);
+    hud.classList.toggle('outside-full', on && state.outsideFull);
   }
   if (name === 'split') state.split = on;
   if (name === 'mirror') state.mirror = on;
@@ -212,7 +257,7 @@ const tour = new Tour(
       if (split !== undefined) setToggle('split', split);
       if (doppler !== undefined) setToggle('doppler', doppler);
       if (ghost !== undefined) setToggle('ghost', ghost);
-      if (boost !== undefined) {
+      if (boost !== undefined && !state.outside) {
         flight.command(boost, performance.now(), boostMs);
         document.querySelector('[data-toggle="fly"]')?.setAttribute('aria-pressed', String(flight.enabled));
       }
@@ -229,6 +274,7 @@ const tour = new Tour(
 );
 
 function toggleTour(): void {
+  if (state.outside) setToggle('outside', false);
   if (tour.running) tour.stop();
   else tour.start(false);
 }
@@ -247,7 +293,7 @@ window.addEventListener('pointerdown', (event) => {
   }
 }, { capture: true });
 setInterval(() => {
-  if (!hud.hidden && !tour.running && performance.now() - lastInput > ATTRACT_AFTER_MS) tour.start(true);
+  if (!hud.hidden && !state.outside && !tour.running && performance.now() - lastInput > ATTRACT_AFTER_MS) tour.start(true);
 }, 1000);
 
 // Clicking the picture itself fires a flash.
@@ -280,6 +326,7 @@ window.addEventListener('keydown', (e) => {
   if (hud.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
   noteInput();
   if (e.key.toLowerCase() === 'g') return toggleTour();
+  if (state.outside && ['v', 'i', 'j', 'k', 'l'].includes(e.key.toLowerCase())) return;
   if (tour.running) {
     const keepView = e.key.toLowerCase() === 'n' || flight.enabled && ['v', 'i', 'j', 'k', 'l'].includes(e.key.toLowerCase());
     tour.stop(!keepView);
@@ -305,6 +352,10 @@ window.addEventListener('keydown', (e) => {
     case 'n': return toggle('ghost');
     case 'v': return toggle('fly');
     case 'a': if (!e.repeat) return toggle('clap'); return;
+    case 'o':
+      if (e.repeat) return;
+      if (e.shiftKey) { state.outsideFull = !state.outsideFull; return setToggle('outside', true); }
+      return toggle('outside');
     case 'c': return toggleCalibrate();
     case 'f': return toggleFullscreen();
     case 'h': return toggleQuiet();
@@ -486,6 +537,7 @@ async function runVideo(video: HTMLVideoElement, clipName?: string): Promise<voi
         } else depthMetres.set(scratch);
         haveDepth = true;
         toHalfArray(depthMetres, depthHalf);
+        noteOutsideDepth(depthMetres, now);
         if (firstDepth) graphics.current?.fillDepth(depthHalf);
         depthWarmup.note(now);
         state.farMetres = quantile(depthMetres, 0.95) * state.scale;
@@ -633,6 +685,7 @@ function startScene(): void {
     bitmap.close();
     worker.postMessage({ type: 'ack' } satisfies SceneIn);
     const now = performance.now();
+    noteOutsideDepth(depth, now);
     if (lastAt) state.depthFps += (1000 / (now - lastAt) - state.depthFps) * 0.1;
     lastAt = now;
   };
@@ -651,9 +704,9 @@ function loop(now: number): void {
   lastFrame = now;
   state.renderFps += (1000 / Math.max(1, dt) - state.renderFps) * 0.05;
   flight.update(now, state.speed, flightKeys);
-  flightEl.hidden = !flight.active;
-  if (flight.active) {
-    const text = flightText(flight.velocity, state.speed);
+  flightEl.hidden = !state.outside && !flight.active;
+  if (state.outside || flight.active) {
+    const text = state.outside ? 'Flight paused in outside view' : flightText(flight.velocity, state.speed);
     if (flightEl.textContent !== text) flightEl.textContent = text;
   }
   if (state.source !== 'camera' || now - state.faceSeenAt > 2000) faceDelayEl.hidden = true;
@@ -664,7 +717,8 @@ function loop(now: number): void {
     faceDelayEl.hidden = text === null;
   }
   if (renderer) {
-    renderer.render({
+    try { renderer.render({
+      outside: outsideView(now),
       invSpeed: Number.isFinite(state.speed) ? 1 / state.speed : 0,
       frameDt: state.frameDt,
       depthLagFrames: depthLagFrames(state.depthLagSeconds, state.frameDt, state.source === 'camera' && params.get('lag') !== '0'),
@@ -679,12 +733,17 @@ function loop(now: number): void {
       flashAge: (now - state.flashAt) / 1000,
       depthScale: state.scale,
       boost: flight.velocity,
-      hfovDegrees: state.source === 'camera' ? CAMERA_HFOV : 72,
+      hfovDegrees: state.source === 'camera' ? CAMERA_HFOV : SCENE_HFOV,
+      depthIsRange: state.source === 'scene',
       velocitySeconds: state.source === 'camera' ? VELOCITY_SECONDS : 0.2,
       // The test room's depth is exact; the camera's is noisy, so ignore speeds under ~2x the noise.
       deadZone: state.source === 'camera'
         ? depthWarmup.deadZone(now, Math.min(0.6, Math.max(0.12, 2 * state.depthNoise))) : 0.12,
-    });
+    }); } catch (error) {
+      if (!state.outside) throw error;
+      setToggle('outside', false); console.error(error);
+      showStatus('Outside view unavailable. Use the normal view.');
+    }
     if (now - lastStats > 400) {
       lastStats = now;
       updateReadout();
