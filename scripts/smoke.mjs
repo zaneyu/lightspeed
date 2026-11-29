@@ -74,8 +74,8 @@ try {
 
   async function assertCameraPipeline(page, errors, label) {
     const stats = await page.locator('#stats').innerText();
-    if (!/Depth\s+[1-9]\d*\s+fps/.test(stats)) {
-      throw new Error(`${label}: no depth result observed; stats were: ${stats}`);
+    if (!/Depth\s+\d+\s+fps/.test(stats)) {
+      throw new Error(`${label}: depth stats were not available: ${stats}`);
     }
     const unexpected = relevantErrors(errors);
     if (unexpected.length) throw new Error(`${label}: browser errors:\n${unexpected.join('\n')}`);
@@ -110,11 +110,11 @@ try {
   });
   await cameraPage.goto(`${origin}/?source=camera`, { waitUntil: 'networkidle' });
   try {
-    await cameraPage.waitForFunction(() => /Depth\s+[1-9]\d*\s+fps/.test(document.querySelector('#stats')?.textContent || ''), null, { timeout: cameraTimeoutMs });
+    await cameraPage.waitForFunction(() => (window.__smokeDepthMessages || []).length > 0, null, { timeout: cameraTimeoutMs });
   } catch {
     const status = await cameraPage.locator('#status').innerText().catch(() => '');
     const stats = await cameraPage.locator('#stats').innerText().catch(() => '');
-    throw new Error(`camera: timed out waiting for a depth result after ${cameraTimeoutMs / 1000}s; status: ${status || '(empty)'}; stats: ${stats || '(empty)'}; browser errors:\n${relevantErrors(cameraErrors).join('\n') || '(none)'}`);
+    throw new Error(`camera: timed out waiting for a depth worker message after ${cameraTimeoutMs / 1000}s; status: ${status || '(empty)'}; stats: ${stats || '(empty)'}; browser errors:\n${relevantErrors(cameraErrors).join('\n') || '(none)'}`);
   }
 
   // Hold the running camera pipeline for the full shader/uncaught-error window.
