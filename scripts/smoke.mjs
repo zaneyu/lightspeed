@@ -153,7 +153,7 @@ try {
     WebGL2RenderingContext.prototype.uniform1f = function (location, value) {
       if (names.get(location) === 'uFlashAge') {
         const previous = window.__smokeLastFlashAge;
-        if (typeof previous === 'number' && value < previous - 0.5 && value < 0.5) {
+        if (typeof previous === 'number' && value + 0.05 < previous) {
           window.__smokeFlashEvents = (window.__smokeFlashEvents || 0) + 1;
         }
         window.__smokeLastFlashAge = value;
