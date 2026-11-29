@@ -111,7 +111,6 @@ uniform vec2 uScale;              // cover-fit crop of the picture
 uniform float uMirror;            // 1 = flip horizontally (selfie view)
 uniform float uSplit;             // 1 = left half shows real light
 uniform float uTimeMapSeconds;    // delay at the top of the time-map colour scale
-uniform float uFreezeFrames;
 uniform vec2 uDepthTexel;         // size of one depth-model texel in uv (before upsampling)
 uniform float uFlashAge;          // seconds since a flash left the camera (large = none)
 uniform float uDeadZone;          // m/s of radial speed ignored as depth-model noise
@@ -224,9 +223,8 @@ void main() {
   gMaxK = float(max(uCount - 1, 0));
   vec3 hit = retardedAt(uv, invC);
   float wanted = hit.y;
-  float frozenAge = max(wanted - uFreezeFrames, 0.0);
-  float k = min(frozenAge, gMaxK);
-  float z = depthAt(uv, k);
+  float k = hit.x;
+  float z = hit.z;
 
   float k0 = floor(k);
   vec3 c0 = texture(uFrames, vec3(uv, layerOf(k0))).rgb;
@@ -236,7 +234,7 @@ void main() {
   // Doppler: split the colour into three primaries, shift each primary's
   // wavelength by s, and recombine. At rest (s = 1) this is the identity.
   if (uDoppler > 0.5 && invC > 0.0) {
-    float velocity = wanted - uFreezeFrames <= 0.0 ? 0.0 : radialVelocity(uv, k);
+    float velocity = wanted <= 0.0 ? 0.0 : radialVelocity(uv, k);
     float beta = clamp(velocity * invC, -0.95, 0.95);
     float s = sqrt((1.0 + beta) / (1.0 - beta)) / boostFrequency;
     vec3 weights = uRestInv * lin;
@@ -253,14 +251,16 @@ void main() {
   // to come back, so the lit band crawls outwards at c/2. With real light the
   // whole room lights at once (the split screen's left half shows this).
   if (uFlashAge < 60.0) {
-    float sinceHit = uFlashAge - k * uDt - z * invC; // pulse age at the surface, at the moment shown
+    float sinceHit = uFreezeFrames > 0.0
+      ? uFlashAge - 2.0 * z * invC
+      : uFlashAge - k * uDt - z * invC; // pulse age at the surface, at the moment shown
     float g = smoothstep(-0.08, 0.0, sinceHit) * exp(-max(sinceHit, 0.0) / 0.6);
     g *= mix(1.0, 1.0 / (1.0 + 0.08 * z * z), 0.4); // a flash fades with distance
     lin = lin * (1.0 + 4.0 * g) + g * 0.35 * vec3(1.0, 0.96, 0.88);
   }
 
   // Light older than our recording hasn't been captured: show it faded.
-  if (frozenAge > gMaxK + 0.5) {
+  if (wanted > gMaxK + 0.5) {
     float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
     lin = mix(vec3(luma), lin, 0.3) * 0.45;
   }

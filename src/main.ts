@@ -293,7 +293,10 @@ const tour = new Tour(
 function toggleTour(): void {
   if (state.outside) setToggle('outside', false);
   if (tour.running) tour.stop();
-  else tour.start(false);
+  else {
+    if (state.frozenAt !== null) toggleFreeze();
+    tour.start(false);
+  }
 }
 
 // Attract mode: any key or click stops it and hands the controls back.
@@ -310,7 +313,10 @@ window.addEventListener('pointerdown', (event) => {
   }
 }, { capture: true });
 setInterval(() => {
-  if (!hud.hidden && !state.outside && !tour.running && performance.now() - lastInput > ATTRACT_AFTER_MS) tour.start(true);
+  if (!hud.hidden && !state.outside && !tour.running && performance.now() - lastInput > ATTRACT_AFTER_MS) {
+    if (state.frozenAt !== null) toggleFreeze();
+    tour.start(true);
+  }
 }, 1000);
 
 // Clicking the picture itself fires a flash.
@@ -741,8 +747,8 @@ function loop(now: number): void {
     try { renderer.render({
       outside: outsideView(now),
       invSpeed: Number.isFinite(state.speed) ? 1 / state.speed : 0,
-      frameDt: state.frameDt,
-      depthLagFrames: depthLagFrames(state.depthLagSeconds, state.frameDt, state.source === 'camera' && params.get('lag') !== '0'),
+      frameDt: state.frozenAt === null ? state.frameDt : (state.frozenFrameDt ?? state.frameDt),
+      depthLagFrames: depthLagFrames(state.depthLagSeconds, state.frozenAt === null ? state.frameDt : (state.frozenFrameDt ?? state.frameDt), state.source === 'camera' && params.get('lag') !== '0'),
       mode: state.mode,
       doppler: state.doppler,
       colourGate: params.get('gate') === '1',

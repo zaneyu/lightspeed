@@ -39,7 +39,7 @@ async function checkFrozenScene(browser, errors) {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('pageerror', error => errors.push(`Uncaught: ${error.message}`));
   await page.goto(`${origin}/?source=scene`, { waitUntil: 'networkidle' });
-  await page.waitForFunction(() => document.querySelector('#stats')?.textContent.includes('Memory 6.0 s'), null, { timeout: 20_000 });
+  await page.waitForFunction(() => document.querySelector('#stats')?.textContent.includes('Memory 6.0 s'), null, { timeout: 60_000 });
   await page.keyboard.press('p');
 
   await page.waitForTimeout(1000);

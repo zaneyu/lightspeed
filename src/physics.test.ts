@@ -96,10 +96,31 @@ suite('Doppler', () => {
 });
 
 suite('helpers', () => {
-  it('moves frozen light toward the stopped frame and clamps at the freeze moment', () => {
-    expect(frozenFramesAgo(180, 30)).toBe(150);
-    expect(frozenFramesAgo(45, 45)).toBe(0);
-    expect(frozenFramesAgo(12, 30)).toBe(0);
+  it('solves the frozen retarded-time root for an approaching object', () => {
+    const frameDt = 1 / 30;
+    const invSpeed = 10; // seconds per metre; this gives 300 frames per metre
+    const beta = -0.7;
+    const z0 = 5;
+    const depthAt = (k: number) => z0 - beta * k / (invSpeed / frameDt);
+    const freezeFrames = 30;
+    const expected = (z0 * invSpeed / frameDt - freezeFrames) / (1 + beta);
+    const actual = frozenFramesAgo(depthAt, invSpeed, frameDt, freezeFrames);
+    // Three shader iterations contract the initial error by |beta|^3.
+    const tolerance = Math.abs(expected) * Math.pow(Math.abs(beta), 3);
+    expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance);
+    const legacy = Math.max(z0 * invSpeed / frameDt - freezeFrames, 0);
+    expect(Math.abs(legacy - expected)).toBeGreaterThan(tolerance);
+    let liveZ = depthAt(0);
+    let liveK = 0;
+    for (let i = 0; i < 3; i++) {
+      liveK = liveZ * invSpeed / frameDt;
+      liveZ = depthAt(liveK);
+    }
+    expect(frozenFramesAgo(depthAt, invSpeed, frameDt, 0)).toBeCloseTo(liveZ * invSpeed / frameDt, 8);
+  });
+
+  it('clamps light to the stopped frame when the freeze offset reaches it', () => {
+    expect(frozenFramesAgo(() => 4.5, 10, 1 / 30, 1350)).toBe(0);
   });
 
   it('rounds and bounds requested model widths while keeping the default unchanged', () => {
