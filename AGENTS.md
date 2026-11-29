@@ -68,9 +68,9 @@ Camera depth pipeline (main.ts): worker disparity → `alignAffine` to the previ
 
 ## Known issues and open work (pick from here)
 
-Compare `?depthw=266`, `308` and `392` on the demo laptop with the same scene/lighting after warm-up. Record depth fps, inference ms and depth noise before choosing a non-default width. This comparison needs the demo laptop; no new measurements have been taken:
+Compare `?depthw=266`, `308` and `392` on the demo laptop with the same scene/lighting after warm-up. Record depth fps, depth-worker ms (bitmap draw/readback plus inference) and depth noise before choosing a non-default width. This comparison needs the demo laptop; no new measurements have been taken:
 
-| Depth width | Depth fps | Inference ms | Noise (m/s) |
+| Depth width | Depth fps | Depth-worker ms | Noise (m/s) |
 | --- | --- | --- | --- |
 | 266 | Pending | Pending | Pending |
 | 308 | Pending | Pending | Pending |
@@ -86,7 +86,7 @@ Compare `?depthw=266`, `308` and `392` on the demo laptop with the same scene/li
 - **The face scale assumes** 63 mm eyes and `CAMERA_HFOV` 66° (`?fov=` overrides). It hasn't been checked against a tape measure.
 - **MediaPipe logs** `INFO: Created TensorFlow Lite XNNPACK delegate` as a console error. It is harmless.
 - **Depth calibration sliders** (`C`) still set the near/far shape, and only the overall scale is automatic.
-- **Not modelled:** aberration, the transverse Doppler effect, camera motion. These are listed in the README as honest limits; keep them there if you add any.
+- **Motion limits:** source Doppler uses radial depth velocity, with no inferred transverse source motion. Fly adds traveller aberration and Doppler at the fixed camera position; moving-camera parallax and unrecorded directions are not reconstructed. Keep README and DEMO consistent with these limits.
 
 ## Roles and handoffs
 

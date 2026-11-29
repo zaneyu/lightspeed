@@ -52,6 +52,35 @@ export function wavelengthScale(beta: number): number {
   return Math.sqrt((1 + b) / (1 - b));
 }
 
+function boostTerms(nPrime: Vec3, beta: Vec3) {
+  const b2 = beta.reduce((sum, value) => sum + value * value, 0);
+  if (!Number.isFinite(b2) || b2 >= 1) throw new RangeError('Boost must be subluminal.');
+  return { b2, gamma: 1 / Math.sqrt(1 - b2), projection: beta.reduce((sum, value, i) => sum + value * nPrime[i], 0) };
+}
+
+/** Display-to-camera direction; vectors point toward the source, not along photon travel. */
+export function aberrateInverse(nPrime: Vec3, beta: Vec3): Vec3 {
+  const { b2, gamma, projection } = boostTerms(nPrime, beta);
+  if (b2 === 0) return [...nPrime];
+  const coefficient = (gamma - 1) * projection / b2 - gamma;
+  return nPrime.map((value, i) => (value + coefficient * beta[i]) / (gamma * (1 - projection))) as Vec3;
+}
+
+/** Traveller/camera frequency ratio for the traveller's display direction. */
+export function boostDoppler(nPrime: Vec3, beta: Vec3): number {
+  const { gamma, projection } = boostTerms(nPrime, beta);
+  return 1 / (gamma * (1 - projection));
+}
+
+export function flightText(velocity: Vec3, speed: number): string {
+  const magnitude = Math.hypot(...velocity);
+  const beta = Number.isFinite(speed) && speed > 0 ? Math.min(0.9, magnitude / speed) : 0;
+  const forward = velocity[2] < 0 ? 'back' : 'forward';
+  const sideways = velocity[0] < 0 ? 'left' : 'right';
+  const direction = Math.abs(velocity[0]) < 0.01 ? forward : Math.abs(velocity[2]) < 0.01 ? sideways : `${forward} and ${sideways}`;
+  return `You: ${magnitude.toFixed(1)} m/s ${direction} · ${beta.toFixed(2)} of light speed · time ×${(1 / Math.sqrt(1 - beta * beta)).toFixed(2)}`;
+}
+
 // Wyman, Sloan & Shirley (2013) multi-lobe fit to the CIE 1931 observer.
 function lobe(x: number, mu: number, s1: number, s2: number): number {
   const t = (x - mu) / (x < mu ? s1 : s2);
@@ -126,8 +155,8 @@ export function mulMat3Vec(m: Mat3, v: Vec3): Vec3 {
 export const REST_INVERSE: Mat3 = invert3(shiftedPrimaries(1));
 
 /** CPU reference for the shader's Doppler colour shift (linear RGB in and out). */
-export function dopplerShift(rgb: Vec3, beta: number, beaming: number): Vec3 {
-  const scale = wavelengthScale(beta);
+export function dopplerShift(rgb: Vec3, beta: number, beaming: number, boostFrequency = 1): Vec3 {
+  const scale = wavelengthScale(beta) / boostFrequency;
   const weights = mulMat3Vec(REST_INVERSE, rgb);
   const moved = mulMat3Vec(shiftedPrimaries(scale), weights).map((x) => Math.max(0, x)) as Vec3;
   const luma = (c: Vec3) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
