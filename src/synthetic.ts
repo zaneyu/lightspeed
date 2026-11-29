@@ -20,6 +20,15 @@ interface Sphere {
   col: [number, number, number];
 }
 
+export const SCENE_HFOV = 72;
+
+export function sceneRay(px: number, py: number, w: number, h: number, tanX: number): [number, number, number] {
+  const x = ((2 * (px + 0.5)) / w - 1) * tanX;
+  const y = -((2 * (py + 0.5)) / h - 1) * tanX * (h / w);
+  const n = Math.hypot(x, y, 1);
+  return [x / n, y / n, 1 / n];
+}
+
 const ROOM = { floor: -1.3, ceiling: 1.7, wall: 3.4, back: 8 };
 const FAR_CLOCK = { x: 0, y: 0.35, z: ROOM.back, r: 0.75 };
 const NEAR_CLOCK = { x: -0.42, y: 0.16, z: 1.3, r: 0.2 };
@@ -155,7 +164,7 @@ export class SyntheticScene {
     readonly height: number,
     readonly depthWidth: number,
     readonly depthHeight: number,
-    fovDegrees = 72,
+    fovDegrees = SCENE_HFOV,
   ) {
     // OffscreenCanvas so the scene can render inside a worker (synthetic.worker.ts).
     this.canvas = new OffscreenCanvas(width, height);
@@ -166,10 +175,7 @@ export class SyntheticScene {
   }
 
   private ray(px: number, py: number, w: number, h: number): [number, number, number] {
-    const x = ((2 * (px + 0.5)) / w - 1) * this.tanX;
-    const y = -((2 * (py + 0.5)) / h - 1) * this.tanX * (h / w);
-    const n = Math.hypot(x, y, 1);
-    return [x / n, y / n, 1 / n];
+    return sceneRay(px, py, w, h, this.tanX);
   }
 
   /** Render the room at `time` seconds into the canvas and the exact depth map (metres, top row first). */

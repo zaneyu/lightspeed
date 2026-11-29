@@ -39,6 +39,7 @@ import { DepthLag, depthLagFrames } from './depth-lag';
 import { Flight } from './flight';
 import { ClapInput, clapCaption } from './clap';
 import { OutsideOrbit, type OutsideState } from './outside';
+import { SCENE_HFOV } from './synthetic';
 
 // History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
 const BUFFER_SECONDS = 6;
@@ -732,7 +733,7 @@ function loop(now: number): void {
       flashAge: (now - state.flashAt) / 1000,
       depthScale: state.scale,
       boost: flight.velocity,
-      hfovDegrees: state.source === 'camera' ? CAMERA_HFOV : 72,
+      hfovDegrees: state.source === 'camera' ? CAMERA_HFOV : SCENE_HFOV,
       depthIsRange: state.source === 'scene',
       velocitySeconds: state.source === 'camera' ? VELOCITY_SECONDS : 0.2,
       // The test room's depth is exact; the camera's is noisy, so ignore speeds under ~2x the noise.

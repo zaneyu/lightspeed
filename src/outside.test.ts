@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { OutsideOrbit, outsideCamera, pinhole, backProject, shellRadius } from './outside';
+import { SCENE_HFOV, sceneRay } from './synthetic';
 
 const dot = (a: number[], b: number[]) => a.reduce((sum, value, i) => sum + value * b[i], 0);
 
@@ -23,13 +24,14 @@ it('uses the source pinhole aspect, with a 90 degree horizontal FOV spanning x=+
 });
 
 it('back-projects a synthetic wall to one plane within 1cm across the frame', () => {
-  const tan = pinhole(72, 16 / 9), wallZ = 8;
-  for (let y = 0; y <= 8; y++) for (let x = 0; x <= 16; x++) {
-    const uv = [x / 16, y / 8];
-    // SyntheticScene normalizes this ray, then ray/plane intersection gives t.
-    const length = Math.hypot((2 * uv[0] - 1) * tan[0], (2 * uv[1] - 1) * tan[1], 1);
-    const range = wallZ * length;
-    expect(Math.abs(backProject(uv, range, tan, true)[2] - wallZ)).toBeLessThan(0.01);
+  const width = 32, height = 18, tan = pinhole(SCENE_HFOV, width / height), wallZ = 8;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const uv = [(x + 0.5) / width, 1 - (y + 0.5) / height];
+    const ray = sceneRay(x, y, width, height, Math.tan(SCENE_HFOV * Math.PI / 360));
+    const range = wallZ / ray[2]; // ray/plane intersection using the scene's actual normalized ray
+    const point = backProject(uv, range, tan, true);
+    expect(Math.abs(point[2] - wallZ)).toBeLessThan(0.01);
+    expect(Math.hypot(...point.map((value, i) => value - range * ray[i]))).toBeLessThan(0.01);
     expect(backProject(uv, wallZ, tan, false)[2]).toBe(wallZ); // axial camera/video path
   }
   expect(backProject([0, 0], wallZ * Math.hypot(tan[0], tan[1], 1), tan, false)[2]).toBeGreaterThan(wallZ + 0.01);
