@@ -96,7 +96,19 @@ async function checkFrozenScene(browser, errors) {
   const centreX = candidates.reduce((sum, point) => sum + point.x, 0) / candidates.length;
   const centreY = candidates.reduce((sum, point) => sum + point.y, 0) / candidates.length;
   const centre = candidates.reduce((best, point) => Math.hypot(point.x - centreX, point.y - centreY) < Math.hypot(best.x - centreX, best.y - centreY) ? point : best);
-  const mismatch = Math.max(...[0, 1, 2].map(c => Math.abs(at65.data[centre.i + c] - dopplerOff.data[centre.i + c]) / Math.max(dopplerOff.data[centre.i + c], 1)));
+  const patchMedian = (image, x, y, channel) => {
+    const values = [];
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      values.push(image.data[((y + dy) * image.width + x + dx) * 4 + channel]);
+    }
+    values.sort((a, b) => a - b);
+    return values[4];
+  };
+  const mismatch = Math.max(...[0, 1, 2].map(c => {
+    const frozen = patchMedian(at65, centre.x, centre.y, c);
+    const dopplerOffValue = patchMedian(dopplerOff, centre.x, centre.y, c);
+    return Math.abs(frozen - dopplerOffValue) / Math.max(dopplerOffValue, 1);
+  }));
   if (!(mismatch < 0.02)) throw new Error(`settled white-ball pixel differs from Doppler-off by ${(mismatch * 100).toFixed(2)}%`);
 
   await page.keyboard.press('p');
@@ -207,19 +219,40 @@ try {
   }
   const cameraBrightness = await assertCameraPipeline(cameraPage, cameraErrors, 'camera after 20 s');
 
-  // O and T are camera-view controls on main. P is intentionally exercised twice
-  // against main's current behavior; PR #40's stop-the-world behavior is not here.
-  for (const key of ['o', 'p', 'p', 't']) {
-    await cameraPage.keyboard.press(key);
-    await cameraPage.waitForTimeout(250);
+  // Freeze in outside view, check the still-rendered camera image, then unfreeze.
+  await cameraPage.keyboard.press('o');
+  await cameraPage.waitForTimeout(250);
+  await cameraPage.keyboard.press('p');
+  await cameraPage.waitForFunction(() => document.querySelector('#caption')?.textContent.includes('The world stopped'), null, { timeout: 2_000 });
+  const frozenCameraBrightness = await assertCameraPipeline(cameraPage, cameraErrors, 'camera frozen in outside view');
+  const frozenViewState = await cameraPage.evaluate(() => ({
+    outside: document.querySelector('[data-toggle="outside"]')?.getAttribute('aria-pressed'),
+    timemap: document.querySelector('[data-toggle="timemap"]')?.getAttribute('aria-pressed'),
+  }));
+  if (frozenViewState.outside !== 'true') {
+    throw new Error(`camera: outside view was not active during freeze: ${JSON.stringify(frozenViewState)}`);
   }
-  const postControlsBrightness = await assertCameraPipeline(cameraPage, cameraErrors, 'camera after O, P, P, T');
+
+  await cameraPage.keyboard.press('p');
+  await cameraPage.waitForFunction(() => !document.querySelector('#caption')?.textContent.includes('The world stopped'), null, { timeout: 2_000 });
+  const unfreezeStart = await cameraPage.evaluate(() => performance.now());
+  await cameraPage.waitForTimeout(5_200);
+  const unfreezeEnd = await cameraPage.evaluate(() => performance.now());
+  const postUnfreezeDepth = await cameraPage.evaluate(({ start, end }) => {
+    const messages = window.__smokeDepthMessages || [];
+    return messages.filter(at => at >= end - 5_000 && at <= end && at >= start).length;
+  }, { start: unfreezeStart, end: unfreezeEnd });
+  if (postUnfreezeDepth === 0) throw new Error('camera: depth worker sent no messages in the last 5 s after unfreezing');
+
+  await cameraPage.keyboard.press('t');
+  await cameraPage.waitForTimeout(250);
+  const postControlsBrightness = await assertCameraPipeline(cameraPage, cameraErrors, 'camera after unfreeze and time map');
   const cameraViewState = await cameraPage.evaluate(() => ({
     outside: document.querySelector('[data-toggle="outside"]')?.getAttribute('aria-pressed'),
     timemap: document.querySelector('[data-toggle="timemap"]')?.getAttribute('aria-pressed'),
   }));
   if (cameraViewState.outside !== 'true' || cameraViewState.timemap !== 'true') {
-    throw new Error(`camera: O/P/P/T left unexpected controls: ${JSON.stringify(cameraViewState)}`);
+    throw new Error(`camera: outside/time map controls were not active: ${JSON.stringify(cameraViewState)}`);
   }
   cameraStage.expectClose();
   await cameraPage.close();
@@ -246,14 +279,13 @@ try {
   }
   await page.keyboard.press('Escape');
   await page.waitForTimeout(500);
+  sceneStage.expectClose();
   await page.close();
 
   await checkFrozenScene(browser, errors);
 
   const unexpected = relevantErrors(errors);
   if (unexpected.length) throw new Error(`browser errors:\n${unexpected.join('\n')}`);
-  sceneStage.expectClose();
-  await page.close();
 
   // Run the complete guided tour in a fresh test-room page. Instrument the
   // renderer's flash-age uniform so the check counts actual flash triggers.
@@ -301,7 +333,7 @@ try {
 
   tourStage.expectClose();
   await tourPage.close();
-  console.log(`Smoke passed: camera depth online; 20 s clean at ${depthRate.toFixed(2)} depth messages/s (${depthFlow.recent} in the last 5 s); brightness ${cameraBrightness.toFixed(3)} then ${postControlsBrightness.toFixed(3)} after O/P/P/T (outside and time map on); scene brightness ${brightness.toFixed(3)}; pressed ${keys.length} controls and Escape; guided tour completed with 2 flashes and default view/flight.`);
+  console.log(`Smoke passed: camera depth online; 20 s clean at ${depthRate.toFixed(2)} depth messages/s (${depthFlow.recent} in the last 5 s); froze and unfroze with P; frozen outside brightness ${frozenCameraBrightness.toFixed(3)}; ${postUnfreezeDepth} depth messages in the last 5 s after unfreeze; brightness ${cameraBrightness.toFixed(3)} then ${postControlsBrightness.toFixed(3)}; scene brightness ${brightness.toFixed(3)}; pressed ${keys.length} controls and Escape; guided tour completed with 2 flashes and default view/flight.`);
 } finally {
   await browser?.close();
   preview.kill('SIGTERM');
