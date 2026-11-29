@@ -253,6 +253,7 @@ const tour = new Tour(
     },
     getSpeed: () => state.speed,
     setSpeed,
+    flashSeconds: () => 2 * state.farMetres / state.speed,
     setView: ({ split, mode, doppler, ghost, boost, boostMs }) => {
       if (split !== undefined) setToggle('split', split);
       if (doppler !== undefined) setToggle('doppler', doppler);

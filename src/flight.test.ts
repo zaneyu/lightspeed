@@ -48,7 +48,8 @@ it.each(['camera', 'scene'] as Source[])('sweeps flight on in the %s tour and cl
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   const nodes = Object.fromEntries(['.tour-title', '.tour-body', '.tour-bar', '.tour-hint'].map(key => [key, { textContent: '', style: {} }]));
   const element = { hidden: true, querySelector: (key: string) => nodes[key] } as unknown as HTMLElement;
-  const host = { source, getSpeed: () => speed, setSpeed: (value: number) => { speed = value; }, setView: vi.fn(), flash: vi.fn() };
+  const host = { source, getSpeed: () => speed, setSpeed: (value: number) => { speed = value; },
+    flashSeconds: () => 0, setView: vi.fn(), flash: vi.fn() };
   const tour = new Tour(host, element, vi.fn()); tour.start(false);
   for (const time of [4500, 10_500, 18_000, 26_000, 33_000, 40_000]) { now = time; callback(time); }
   expect(speed).toBe(1.4);
