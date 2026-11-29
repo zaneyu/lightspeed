@@ -37,6 +37,7 @@ import { ContextRecovery, DepthRecovery, reconnect } from './recovery';
 import { DepthWarmup } from './depth-warmup';
 import { DepthLag, depthLagFrames } from './depth-lag';
 import { Flight } from './flight';
+import { ClapInput, clapCaption } from './clap';
 
 // History length. GPU memory: 180 layers x (640x360 RGBA8 + 392x224 R16F) is about 200 MB.
 const BUFFER_SECONDS = 6;
@@ -66,6 +67,7 @@ const unitEl = $<HTMLElement>('unit');
 const captionEl = $<HTMLElement>('caption');
 const faceDelayEl = $<HTMLElement>('face-delay');
 const flightEl = $<HTMLElement>('flight-readout');
+const clapCaptionEl = $<HTMLElement>('clap-caption');
 const statsEl = $<HTMLElement>('stats');
 const statusEl = $<HTMLElement>('status');
 const presetsEl = $<HTMLElement>('presets');
@@ -86,6 +88,7 @@ const state = {
   depthNoise: 0, // typical apparent depth speed of still things (m/s), camera only
   doppler: true,
   ghost: false,
+  clap: false,
   split: false,
   mode: 0 as RenderParams['mode'],
   mirror: true,
@@ -107,6 +110,19 @@ const depthWarmup = new DepthWarmup();
 let graphicsStatus = '';
 let cameraLost = false;
 let sourceStatus = '';
+let clapCaptionUntil = -Infinity;
+const clapInput = new ClapInput(() => {
+  flash();
+  const now = performance.now();
+  const text = clapCaption(now - state.faceSeenAt <= 2000 ? state.faceMetres : NaN, state.speed);
+  clapCaptionEl.textContent = text || '';
+  clapCaptionEl.hidden = text === null;
+  clapCaptionUntil = now + 4000;
+}, () => {
+  setToggle('clap', false);
+  showStatus('Microphone not allowed');
+});
+window.addEventListener('pagehide', () => setToggle('clap', false));
 function showStatus(message = sourceStatus): void {
   sourceStatus = message;
   statusEl.textContent = graphicsStatus || (cameraLost
@@ -132,6 +148,7 @@ const presetButtons = [...SPEED_PRESETS]
 
 function setSpeed(speed: number): void {
   state.speed = speed;
+  clapCaptionEl.hidden = true;
   dial.value = String(speedToSlider(speed));
   dial.setAttribute('aria-valuetext', Number.isFinite(speed) ? `${formatSpeed(speed)} metres per second` : 'real speed of light');
   for (const { preset, b } of presetButtons) b.setAttribute('aria-current', String(preset.speed === speed));
@@ -147,6 +164,11 @@ function setToggle(name: string, on: boolean): void {
   if (name === 'doppler') state.doppler = on;
   if (name === 'ghost') state.ghost = on;
   if (name === 'fly') flight.toggle(on, performance.now());
+  if (name === 'clap') {
+    state.clap = on;
+    if (!on) clapCaptionEl.hidden = true;
+    void clapInput.setEnabled(on);
+  }
   if (name === 'split') state.split = on;
   if (name === 'mirror') state.mirror = on;
   if (name === 'timemap' || name === 'depth') {
@@ -282,6 +304,7 @@ window.addEventListener('keydown', (e) => {
     case 'm': return toggle('mirror');
     case 'n': return toggle('ghost');
     case 'v': return toggle('fly');
+    case 'a': if (!e.repeat) return toggle('clap'); return;
     case 'c': return toggleCalibrate();
     case 'f': return toggleFullscreen();
     case 'h': return toggleQuiet();
@@ -623,6 +646,7 @@ let lastFrame = performance.now();
 let lastStats = 0;
 let lastFaceDelayAt = -Infinity;
 function loop(now: number): void {
+  if (!state.clap || now >= clapCaptionUntil) clapCaptionEl.hidden = true;
   const dt = now - lastFrame;
   lastFrame = now;
   state.renderFps += (1000 / Math.max(1, dt) - state.renderFps) * 0.05;

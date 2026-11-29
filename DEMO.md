@@ -39,6 +39,8 @@ The laptop sits on the table, facing the judges, about 1–2 m away. If nobody t
 
 Optional flight beat: press `V`, then hold `I` or `L`. At walking-pace light, a stroll is relativistic: the room crowds ahead and shifts colour. `S` keeps the real-light half still. This is a traveller passing the laptop now, not a view from another position. Press `V` again to ease to rest.
 
+Optional hands-free flash: `A` enables clap to flash and asks for the microphone. A sharp clap fires the flash and explains the sound/light delay for four seconds. Nothing is recorded or sent online. In a noisy hall, leave it off. Press `A` again to stop the microphone.
+
 ## Likely questions
 
 - **"Is the depth real?"** It's estimated by a neural network from one camera (Depth Anything V2), not measured. Your eyes set the scale: they're about 63 mm apart. Press `Z` to show the depth map.

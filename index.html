@@ -29,6 +29,7 @@
         <p id="caption" class="caption"></p>
         <p id="face-delay" class="face-delay" hidden></p>
         <p id="flight-readout" class="flight-readout" hidden></p>
+        <p id="clap-caption" class="clap-caption" aria-live="polite" hidden></p>
       </section>
 
       <section class="dial" aria-label="Speed of light">
@@ -45,6 +46,7 @@
 
       <section class="toggles" aria-label="View options">
         <button class="toggle toggle-strong" type="button" data-action="flash"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 14h6l-1 8 8-12h-6l1-8Z" /></svg>Fire a flash<kbd>Space</kbd></button>
+        <button class="toggle" type="button" data-toggle="clap" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" /></svg>Clap to flash<kbd>A</kbd></button>
         <button class="toggle" type="button" data-action="tour"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7Z" /></svg>Guided demo<kbd>G</kbd></button>
         <button class="toggle" type="button" data-toggle="doppler" aria-pressed="true"><span class="led" aria-hidden="true"></span>Doppler colour<kbd>D</kbd></button>
         <button class="toggle" type="button" data-toggle="split" aria-pressed="false"><span class="led" aria-hidden="true"></span>Compare with real light<kbd>S</kbd></button>
