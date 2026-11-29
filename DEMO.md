@@ -36,7 +36,7 @@ The laptop sits on the table, facing the judges, about 1–2 m away. If nobody t
 4. **The flash (7 s).** Press `Space`. "That's a camera flash at 1.4 m/s. Watch it crawl out across the room and come back." Then press `S` and flash again: the real-light half lights up instantly, the slow half sweeps.
 5. **Catch the photon (6 s).** Press `N` to show where things are now. A teammate stands 2 m back. The judge tries to high-five the teammate *on screen*. They can't: the teammate on screen is only where they were seconds ago. The white outline shows the present position.
 6. **Read the delay (5 s).** Press `T`. Point at a pixel: the time-map legend shows the age scale and the pointer readout gives that spot's approximate delay and depth. "Blue is light from now. Red set off seconds ago."
-7. **Stop the world (5 s).** Press `P`. "The scene has stopped updating. Light already in flight still arrives, so the image keeps changing briefly, then settles." Press `P` again to resume.
+7. **Stop the world (5 s).** Press `P`. "Near things stop first; the far wall keeps moving for a few more seconds, because its light is still on its way." Press `P` again to resume.
 8. **Outside view (7 s).** Press `O` to show the room as 3D points and `Shift+O` for full screen. Drag to rotate; press `Space` to send a flash shell from the camera marker. "This reprojects the depth we captured; it cannot reveal surfaces the camera never saw." Press `O` to leave. Flight stops in this view and remains stopped after leaving.
 9. **Close (5 s).** "You're always seeing the past; we made it big enough to see."
 
