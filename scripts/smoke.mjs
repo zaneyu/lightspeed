@@ -51,8 +51,12 @@ try {
     'd', 's', 't', 'z', 'm', 'n', 'v', 'o', 'Shift+o', 'i', 'k', 'j', 'l',
     'c', 'f', 'h',
   ];
-  for (const key of keys) await page.keyboard.press(key);
+  for (const key of keys) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(250);
+  }
   await page.keyboard.press('Escape');
+  await page.waitForTimeout(500);
 
   const unexpected = errors.filter(message => /shader:|link:|Uncaught/i.test(message));
   if (unexpected.length) throw new Error(`browser errors:\n${unexpected.join('\n')}`);
