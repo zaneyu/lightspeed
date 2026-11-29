@@ -34,12 +34,12 @@ const FAR_CLOCK = { x: 0, y: 0.35, z: ROOM.back, r: 0.75 };
 const NEAR_CLOCK = { x: -0.42, y: 0.16, z: 1.3, r: 0.2 };
 const CLOCK_PERIOD = 10; // seconds per revolution, so lag is easy to read
 
-function spheresAt(time: number): Sphere[] {
+export function spheresAt(time: number): Sphere[] {
   const list: Sphere[] = [
-    // Swings towards and away from the camera at up to ~1.9 m/s: the Doppler showcase.
-    { x: 1.05, y: -0.45, z: 4.6 + 3.2 * Math.sin(time * 0.6), r: 0.5, col: [0.95, 0.95, 0.95] },
+    // Swings towards and away from the camera at up to 1 m/s: the Doppler showcase.
+    { x: 1.05, y: -0.45, z: 4.6 + 2.0 * Math.sin(time * 0.5), r: 0.5, col: [0.95, 0.95, 0.95] },
     // Crosses the room sideways at constant depth.
-    { x: 2.3 * Math.sin(time * 0.9), y: 0.95, z: 3.2, r: 0.3, col: [1.0, 0.55, 0.15] },
+    { x: 2.3 * Math.sin(time * 0.45), y: 0.95, z: 3.2, r: 0.3, col: [1.0, 0.55, 0.15] },
   ];
   // A ring of eight orbiting in depth: its far side lags its near side.
   for (let i = 0; i < 8; i++) {
