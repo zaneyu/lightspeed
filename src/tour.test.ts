@@ -63,3 +63,15 @@ it('waits for each flash return and gives the camera flash step 10.1 seconds', (
   expect(host.flash).toHaveBeenCalledTimes(2);
   tour.stop();
 });
+
+it('starts a restarted tour without the previous run’s flash cooldown', () => {
+  const { tour, host, tick } = setup('scene');
+  tour.start(false);
+  tick(4500); tick(10_500); tick(18_000); tick(26_000); tick(26_300);
+  expect(host.flash).toHaveBeenCalledTimes(1);
+
+  tour.start(false);
+  tick(30_800); tick(36_800); tick(44_300); tick(52_300); tick(52_600);
+  expect(host.flash).toHaveBeenCalledTimes(2);
+  tour.stop();
+});
