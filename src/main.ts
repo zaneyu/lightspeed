@@ -63,6 +63,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const view = $<HTMLCanvasElement>('view');
 const start = $<HTMLElement>('start');
+const startTourButton = $<HTMLButtonElement>('start-tour');
 const hud = $<HTMLElement>('hud');
 const dial = $<HTMLInputElement>('dial');
 const speedEl = $<HTMLElement>('speed');
@@ -385,7 +386,14 @@ farInput.addEventListener('input', syncCalibration);
 syncCalibration();
 
 window.addEventListener('keydown', (e) => {
-  if (hud.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (hud.hidden) {
+    if (e.key.toLowerCase() === 'g' && !e.repeat && !startTourButton.disabled) {
+      e.preventDefault();
+      startTourButton.click();
+    }
+    return;
+  }
   noteInput();
   if (e.key.toLowerCase() === 'g') return toggleTour();
   if (state.outside && ['v', 'i', 'j', 'k', 'l'].includes(e.key.toLowerCase())) return;
@@ -869,6 +877,12 @@ async function begin(source: 'camera' | 'scene', clip?: string): Promise<void> {
 
 $('use-camera').addEventListener('click', () => void begin('camera'));
 $('use-scene').addEventListener('click', () => void begin('scene'));
+startTourButton.addEventListener('click', () => {
+  noteInput();
+  void begin('scene').then(() => {
+    if (!hud.hidden) toggleTour();
+  });
+});
 
 // ?source=scene or ?source=camera skips the start screen (handy for agents and demos).
 const requested = params.get('source');

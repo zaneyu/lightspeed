@@ -16,7 +16,7 @@ npm run assets   # one-time: copies the ONNX runtime, downloads the depth model 
 npm run dev      # http://localhost:5176
 ```
 
-Choose **Use the camera**, or **Use the test room** for a ray-traced room with exact depth that needs no camera. `?source=scene` or `?source=camera` in the URL skips the start screen. `?fov=70` sets the webcam's horizontal field of view (default 66°, about right for a MacBook). `?upsample=0` turns off the edge-preserving depth upsample for comparison.
+Choose **Start the guided demo** or press `G` to see the effect in a simulated room without a camera. Choose **Use the camera** for the live view or **Use the test room** to explore on your own. `?source=scene` or `?source=camera` in the URL skips the start screen. `?fov=70` sets the webcam's horizontal field of view (default 66°, about right for a MacBook). `?upsample=0` turns off the edge-preserving depth upsample for comparison.
 
 The 60-second table demo is in [DEMO.md](DEMO.md).
 
