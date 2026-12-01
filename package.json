@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --port 5176",
     "build": "npm run typecheck && vite build",
+    "build:pages": "npm run typecheck && VITE_REMOTE_ASSETS=1 vite build && rm -rf dist/ort dist/models/onnx-community dist/assets/ort-wasm-*.wasm",
+    "deploy:pages": "npm run build:pages && npx wrangler pages deploy dist --project-name lightspeed --branch main",
     "preview": "vite preview --port 4176",
     "smoke": "npm run build && node scripts/smoke.mjs",
     "demo": "npm run build && vite preview --port 4176",

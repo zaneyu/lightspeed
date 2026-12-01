@@ -19,6 +19,8 @@ export type WorkerOut =
   | { type: 'depth'; data: Float32Array; width: number; height: number; ms: number }
   | { type: 'error'; message: string };
 
+declare const __ORT_VERSION__: string;
+
 const MODEL_ID = 'onnx-community/depth-anything-v2-small';
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
@@ -40,15 +42,20 @@ async function init(base: string, w: number, h: number): Promise<void> {
   ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   input = new Float32Array(3 * w * h);
 
-  // Everything is served locally (npm run assets) so the booth works offline.
-  env.allowRemoteModels = false;
-  env.allowLocalModels = true;
+  // The booth build serves everything locally (npm run assets) so it works
+  // offline. The Cloudflare Pages build (npm run build:pages) can't host files
+  // over 25 MiB, so it fetches the model from Hugging Face and the ONNX runtime
+  // from jsDelivr instead.
+  const remote = import.meta.env.VITE_REMOTE_ASSETS === '1';
+  env.allowRemoteModels = remote;
+  env.allowLocalModels = !remote;
   env.localModelPath = new URL('models/', base).href;
+  const ortBase = remote ? `https://cdn.jsdelivr.net/npm/onnxruntime-web@${__ORT_VERSION__}/dist/` : new URL('ort/', base).href;
   const onnx = env.backends.onnx as { wasm?: { wasmPaths?: unknown } };
   if (onnx.wasm) {
     onnx.wasm.wasmPaths = {
-      mjs: new URL('ort/ort-wasm-simd-threaded.asyncify.mjs', base).href,
-      wasm: new URL('ort/ort-wasm-simd-threaded.asyncify.wasm', base).href,
+      mjs: `${ortBase}ort-wasm-simd-threaded.asyncify.mjs`,
+      wasm: `${ortBase}ort-wasm-simd-threaded.asyncify.wasm`,
     };
   }
 
